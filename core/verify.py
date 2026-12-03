@@ -61,6 +61,21 @@ def compare(before: Snapshot, after: Snapshot, actions: list[ActionRecord]) -> V
     )
 
 
+def run_verify_with_after(
+    before: Snapshot,
+    settle_s: float = 5.0,
+    collect_s: float = 8.0,
+    log_path: Path | None = None,
+) -> tuple[VerifyReport, Snapshot]:
+    """Wait briefly for system to settle, re-collect a Snapshot, and return (VerifyReport, after)."""
+    if settle_s > 0:
+        time.sleep(settle_s)
+    after = collect(duration_s=collect_s)
+    all_actions = undo_log.list_all(log_path=log_path)
+    since_baseline = [a for a in all_actions if a.ts >= before.ts and a.status == "applied"]
+    return compare(before, after, since_baseline), after
+
+
 def run_verify(
     before: Snapshot,
     settle_s: float = 5.0,
@@ -68,9 +83,5 @@ def run_verify(
     log_path: Path | None = None,
 ) -> VerifyReport:
     """Wait briefly for system to settle, re-collect a Snapshot, and compute VerifyReport."""
-    if settle_s > 0:
-        time.sleep(settle_s)
-    after = collect(duration_s=collect_s)
-    all_actions = undo_log.list_all(log_path=log_path)
-    since_baseline = [a for a in all_actions if a.ts >= before.ts and a.status == "applied"]
-    return compare(before, after, since_baseline)
+    report, _after = run_verify_with_after(before, settle_s=settle_s, collect_s=collect_s, log_path=log_path)
+    return report

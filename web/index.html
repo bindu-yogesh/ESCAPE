@@ -3,12 +3,298 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Revive — System Performance Doctor</title>
+  <title>Revive — Explainable PC Performance Doctor</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Ccircle cx='18' cy='18' r='16' fill='%230c7b72'/%3E%3Cpolyline points='7,19 13,19 15.5,12 19,25 22,17 24,19 29,19' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-  <main>
-    <h1>Revive</h1>
-    <p>API skeleton running. Full dashboard will be built in M7.</p>
-  </main>
+  <div class="app-shell">
+    <div id="offline-banner" class="banner banner-error hidden" role="alert">
+      <div>
+        <strong>Backend unreachable.</strong> Start the Revive server in your terminal with:
+        <code>python run.py</code>
+      </div>
+      <button type="button" id="retry-health-btn" class="btn btn-secondary btn-sm">Retry</button>
+    </div>
+
+    <header class="top-header">
+      <div class="brand">
+        <svg class="brand-logo" viewBox="0 0 36 36" width="32" height="32" aria-hidden="true">
+          <circle cx="18" cy="19" r="13" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="62 20" stroke-dashoffset="-7" stroke-linecap="round" />
+          <line x1="18" y1="4" x2="18" y2="14" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
+          <polyline points="8,20 13,20 15.5,14.5 18.5,24.5 21,18 23.5,20 28,20" fill="none" stroke="var(--brand)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <div>
+          <h1 class="brand-title">Revive</h1>
+          <p class="brand-sub">Explainable Performance Doctor</p>
+        </div>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="Dashboard sections">
+        <button type="button" class="tab-btn active" role="tab" id="tab-scan" aria-selected="true" aria-controls="panel-scan" data-tab="scan">Scan</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-fix" aria-selected="false" aria-controls="panel-fix" data-tab="fix" tabindex="-1">Fix</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-report" aria-selected="false" aria-controls="panel-report" data-tab="report" tabindex="-1">Report</button>
+      </nav>
+
+      <div class="header-meta">
+        <span id="mode-badge" class="badge badge-neutral" aria-live="polite">Connecting…</span>
+        <button type="button" id="theme-toggle" class="btn btn-ghost btn-sm" aria-label="Toggle color theme" title="Switch light or dark theme">
+          Theme: Auto
+        </button>
+      </div>
+    </header>
+
+    <div id="scenario-bar" class="scenario-bar hidden" aria-label="Simulation scenario switcher">
+      <span class="scenario-label">Simulated scenario:</span>
+      <div class="scenario-pills" role="group" aria-label="Scenario presets">
+        <button type="button" class="btn btn-sm scenario-btn active" data-scenario="memory_bound">Memory-bound</button>
+        <button type="button" class="btn btn-sm scenario-btn" data-scenario="startup_bloat">Startup-bloat</button>
+        <button type="button" class="btn btn-sm scenario-btn" data-scenario="cpu_bound">CPU-bound</button>
+        <button type="button" class="btn btn-sm scenario-btn" data-scenario="healthy">Healthy</button>
+      </div>
+    </div>
+
+    <div id="global-alert" class="banner banner-warn hidden" role="status" aria-live="polite"></div>
+
+    <main class="main-content">
+      <!-- SCAN TAB -->
+      <section id="panel-scan" class="tab-panel" role="tabpanel" aria-labelledby="tab-scan">
+        <div class="how-strip" aria-label="How Revive works">
+          <div class="how-step"><span class="how-num">1</span><span><strong>Measure</strong><small>RAM, paging, CPU &amp; startup</small></span></div>
+          <div class="how-step"><span class="how-num">2</span><span><strong>Explain</strong><small>Plain-language OS diagnosis</small></span></div>
+          <div class="how-step"><span class="how-num">3</span><span><strong>Fix safely</strong><small>Confirmed &amp; reversible</small></span></div>
+          <div class="how-step"><span class="how-num">4</span><span><strong>Prove</strong><small>Before / after verification</small></span></div>
+        </div>
+
+        <div class="card scan-action-card">
+          <div class="scan-action-row">
+            <div>
+              <h2>System Health Check</h2>
+              <p class="muted" id="scan-subtitle">Samples real memory pressure, page activity, CPU load, and startup items without touching any system files.</p>
+            </div>
+            <button type="button" id="scan-btn" class="btn btn-primary">Scan my PC</button>
+          </div>
+          <div id="scan-progress-wrap" class="progress-wrap hidden" aria-live="polite">
+            <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="scan-progressbar">
+              <div class="progress-fill" id="scan-progress-fill"></div>
+            </div>
+            <span class="progress-label" id="scan-progress-label">Measuring system health…</span>
+          </div>
+        </div>
+
+        <div id="scan-empty" class="card empty-state">
+          <h3>Ready for your first checkup</h3>
+          <p class="muted">Click <strong>Scan my PC</strong> to measure where your hardware is slowing down and why.</p>
+        </div>
+
+        <div id="scan-results" class="hidden">
+          <div class="scan-grid">
+            <div class="card gauge-card">
+              <div class="gauge-wrap">
+                <svg class="gauge-svg" viewBox="0 0 160 160" width="160" height="160" aria-label="Health score gauge">
+                  <circle class="gauge-bg" cx="80" cy="80" r="64" />
+                  <circle class="gauge-arc" id="gauge-arc" cx="80" cy="80" r="64" />
+                </svg>
+                <div class="gauge-center">
+                  <span id="score-value" class="score-num">0</span>
+                  <span class="score-cap">/ 100</span>
+                </div>
+              </div>
+              <div id="verdict-banner" class="verdict-banner">
+                <span class="verdict-label" id="bottleneck-badge">—</span>
+              </div>
+              <p class="muted gauge-meta" id="system-meta-line">—</p>
+            </div>
+
+            <div class="card explain-card">
+              <div class="explain-head">
+                <span class="chip" id="explain-concept">—</span>
+              </div>
+              <h3 id="explain-title">—</h3>
+              <p id="explain-text" class="explain-text"></p>
+              <div class="analogy-box">
+                <strong>Everyday analogy:</strong> <span id="explain-analogy"></span>
+              </div>
+              <div class="learn-wrap">
+                <button type="button" id="learn-toggle" class="btn btn-ghost btn-sm" aria-expanded="false" aria-controls="learn-body">
+                  Learn how the OS handles this
+                </button>
+                <div id="learn-body" class="learn-body hidden">
+                  <p id="explain-lesson"></p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="pagefile-advice" class="card advice-card hidden">
+            <h3>Virtual Memory &amp; Pagefile Advice (Read-only)</h3>
+            <p>Your system is under heavy memory pressure. Keep Windows virtual memory on <strong>System managed</strong> and ensure at least 5–10 GB of free disk space on your OS drive so paging does not stall. <strong>Revive never modifies your pagefile or swap settings.</strong></p>
+          </div>
+
+          <div class="card">
+            <h3>Score Breakdown (Points Lost)</h3>
+            <div class="subscores-grid" id="subscores-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- FIX TAB -->
+      <section id="panel-fix" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-fix">
+        <div id="fix-empty" class="card empty-state">
+          <h3>Run a scan first</h3>
+          <p class="muted">Revive needs a system scan before recommending safe, reversible fixes.</p>
+        </div>
+
+        <div id="fix-content" class="hidden">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Recommended Fixes</h2>
+                <p class="muted">Ranked by impact. Every change previews first, skips protected system processes, and can be undone anytime.</p>
+              </div>
+            </div>
+            <div id="causes-list" class="causes-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Action History &amp; Undo</h2>
+                <p class="muted">Everything Revive changed in this session. Click Undo to restore the exact previous state.</p>
+              </div>
+            </div>
+            <div id="undo-list" class="undo-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Top 10 Processes by Memory</h2>
+                <p class="muted">System-critical processes carry a lock badge and are strictly read-only.</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="proc-table">
+                <thead>
+                  <tr>
+                    <th>Process</th>
+                    <th>Memory</th>
+                    <th>CPU</th>
+                    <th>Impact</th>
+                    <th>Safety / Action</th>
+                  </tr>
+                </thead>
+                <tbody id="proc-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- REPORT TAB -->
+      <section id="panel-report" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-report">
+        <div class="card verify-action-card no-print">
+          <div class="scan-action-row">
+            <div>
+              <h2>Before &amp; After Verification</h2>
+              <p class="muted">Waits briefly for memory and CPU to settle, then takes a fresh measurement to prove what improved.</p>
+            </div>
+            <div class="report-btn-group">
+              <button type="button" id="verify-btn" class="btn btn-primary">Verify my fixes</button>
+              <button type="button" id="copy-summary-btn" class="btn btn-secondary hidden">Copy summary</button>
+              <button type="button" id="print-report-btn" class="btn btn-ghost hidden">Print / PDF</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="report-empty" class="card empty-state">
+          <h3>No verification report yet</h3>
+          <p class="muted">After scanning (and optionally applying fixes), click <strong>Verify my fixes</strong> to generate a before/after report.</p>
+        </div>
+
+        <div id="report-content" class="hidden">
+          <div class="card report-hero">
+            <div class="hero-scores">
+              <div class="hero-box">
+                <span class="hero-caption">Before <span class="tag tag-measured">measured</span></span>
+                <span class="hero-score muted-num" id="rep-before-score">—</span>
+              </div>
+              <span class="hero-arrow" aria-hidden="true">→</span>
+              <div class="hero-box">
+                <span class="hero-caption">After <span class="tag tag-measured">measured</span></span>
+                <span class="hero-score brand-num" id="rep-after-score">—</span>
+              </div>
+              <div class="delta-badge" id="rep-delta-badge">+0 pts</div>
+            </div>
+            <p class="muted" id="rep-bottleneck-shift">—</p>
+          </div>
+
+          <div class="charts-grid">
+            <div class="card chart-card">
+              <div class="chart-head">
+                <h3>Free RAM (MB)</h3>
+                <span class="tag tag-measured">measured</span>
+              </div>
+              <div class="chart-box"><canvas id="chart-ram"></canvas></div>
+            </div>
+            <div class="card chart-card">
+              <div class="chart-head">
+                <h3>Paging Activity (/s)</h3>
+                <span class="tag" id="tag-paging">measured</span>
+              </div>
+              <div class="chart-box"><canvas id="chart-paging"></canvas></div>
+            </div>
+            <div class="card chart-card">
+              <div class="chart-head">
+                <h3>CPU Load (%)</h3>
+                <span class="tag tag-measured">measured</span>
+              </div>
+              <div class="chart-box"><canvas id="chart-cpu"></canvas></div>
+            </div>
+            <div class="card chart-card">
+              <div class="chart-head">
+                <h3>Startup Items</h3>
+                <span class="tag tag-measured">measured</span>
+              </div>
+              <div class="chart-box"><canvas id="chart-startup"></canvas></div>
+            </div>
+          </div>
+
+          <div class="card" id="rep-estimated-card">
+            <div class="card-head">
+              <h3>What Was Measured vs Estimated</h3>
+            </div>
+            <ul id="rep-tags-list" class="tags-list"></ul>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>What We Changed</h3>
+            </div>
+            <div id="rep-actions-list" class="undo-list"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- CONFIRMATION MODAL -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <h2 id="modal-title">Confirm Safe Fix</h2>
+      <p id="modal-preview-text" class="modal-body-text">Checking safety preview…</p>
+      <p class="modal-note">You can reverse this change anytime from the Action History panel.</p>
+      <div class="modal-actions">
+        <button type="button" id="modal-cancel-btn" class="btn btn-secondary">Cancel</button>
+        <button type="button" id="modal-apply-btn" class="btn btn-primary">Apply fix</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/vendor/chart.min.js"></script>
+  <script src="/app.js"></script>
 </body>
 </html>

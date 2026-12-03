@@ -257,8 +257,9 @@ async def verify(
             raise HTTPException(status_code=409, detail="No scan yet")
         baseline = _REAL_BASELINE.model_copy(deep=True)
 
-    report = await run_in_threadpool(verifier.run_verify, baseline, settle, duration)
+    report, after_snap = await run_in_threadpool(verifier.run_verify_with_after, baseline, settle, duration)
     with _STATE_LOCK:
+        _REAL_CURRENT = after_snap
         _REAL_REPORT = report
     return report
 
