@@ -35,17 +35,24 @@ def is_startup_protected(name: str) -> bool:
 def get_paging_stats(
     prev_state: dict[int, int] | None,
     elapsed_s: float,
+    mem_samples: dict[int, Any] | None = None,
 ) -> tuple[dict[int, int], float, float, float]:
     """Sample per-process page faults (soft + hard); swap I/O rates are 0.0 on Windows."""
     current: dict[int, int] = {}
-    for proc in psutil.process_iter(["pid"]):
-        try:
-            mem = proc.memory_info()
+    if mem_samples is not None:
+        for pid, mem in mem_samples.items():
             faults = getattr(mem, "num_page_faults", None)
             if faults is not None:
-                current[proc.pid] = int(faults)
-        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
-            continue
+                current[pid] = int(faults)
+    else:
+        for proc in psutil.process_iter(["pid"]):
+            try:
+                mem = proc.memory_info()
+                faults = getattr(mem, "num_page_faults", None)
+                if faults is not None:
+                    current[proc.pid] = int(faults)
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
+                continue
 
     if prev_state is None or elapsed_s <= 0:
         return current, 0.0, 0.0, 0.0

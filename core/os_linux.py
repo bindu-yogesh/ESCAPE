@@ -45,6 +45,7 @@ def _read_vmstat() -> dict[str, int]:
 def get_paging_stats(
     prev_state: dict[str, int] | None,
     elapsed_s: float,
+    mem_samples: dict[int, Any] | None = None,
 ) -> tuple[dict[str, int], float, float, float]:
     """Sample /proc/vmstat deltas for swap-in, swap-out, and major page faults."""
     current = _read_vmstat()

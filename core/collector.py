@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import platform
 import time
-from typing import Callable
+from typing import Any, Callable
 
 import psutil
 
@@ -30,6 +30,13 @@ def resolve_display_name(raw_name: str, cmdline: list[str] | None) -> str:
     return raw_name
 
 
+def _call_paging_stats(prev_state: Any, dt: float, mem_samples: dict[int, Any]) -> tuple[Any, float, float, float]:
+    try:
+        return _os_mod.get_paging_stats(prev_state, dt, mem_samples=mem_samples)
+    except TypeError:
+        return _os_mod.get_paging_stats(prev_state, dt)
+
+
 def collect(
     duration_s: float = 10.0,
     interval_s: float = 1.0,
@@ -44,14 +51,19 @@ def collect(
     proc_rss: dict[int, float] = {}
     proc_names: dict[int, tuple[str, str]] = {}
 
-    # Prime CPU counters and initial paging counters
+    start_t = time.monotonic()
+    deadline = start_t + duration_s
+
+    # Prime CPU counters and initial paging counters in a single process pass
     psutil.cpu_percent(interval=None)
+    prime_mem: dict[int, Any] = {}
     for proc in psutil.process_iter(["pid", "name"]):
         try:
             pid = proc.pid
             if pid == 0:
                 continue
             proc.cpu_percent(interval=None)
+            prime_mem[pid] = proc.memory_info()
             proc_cache[pid] = proc
             raw_name = proc.info.get("name") or proc.name()
             display = raw_name
@@ -61,12 +73,11 @@ def collect(
                 except (psutil.AccessDenied, psutil.NoSuchProcess):
                     pass
             proc_names[pid] = (display, raw_name)
-        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
             continue
 
-    paging_state, _, _, _ = _os_mod.get_paging_stats(None, 0.0)
-    start_t = time.monotonic()
-    prev_t = start_t
+    paging_state, _, _, _ = _call_paging_stats(None, 0.0, prime_mem)
+    prev_t = time.monotonic()
 
     ram_pct_samples: list[float] = []
     avail_mb_samples: list[int] = []
@@ -82,8 +93,10 @@ def collect(
     for step in range(steps):
         target_t = start_t + (step + 1) * step_dt
         sleep_for = target_t - time.monotonic()
-        if sleep_for > 0.01:
+        if sleep_for > 0.05:
             time.sleep(sleep_for)
+        elif step == 0:
+            time.sleep(min(0.25, interval_s))
 
         now_t = time.monotonic()
         dt = max(0.05, now_t - prev_t)
@@ -99,11 +112,7 @@ def collect(
         swap_pct_samples.append(sw_pct)
         cpu_samples.append(float(psutil.cpu_percent(interval=None)))
 
-        paging_state, sin_s, sout_s, faults_s = _os_mod.get_paging_stats(paging_state, dt)
-        sin_samples.append(sin_s)
-        sout_samples.append(sout_s)
-        fault_samples.append(faults_s)
-
+        step_mem: dict[int, Any] = {}
         for proc in psutil.process_iter(["pid", "name"]):
             try:
                 pid = proc.pid
@@ -116,7 +125,9 @@ def collect(
                     cpu_val = 0.0
                 else:
                     cpu_val = float(cached.cpu_percent(interval=None))
-                rss_mb = proc.memory_info().rss / (1024 * 1024)
+                mem = proc.memory_info()
+                step_mem[pid] = mem
+                rss_mb = mem.rss / (1024 * 1024)
                 if pid not in proc_names:
                     raw_name = proc.info.get("name") or proc.name()
                     display = raw_name
@@ -131,8 +142,16 @@ def collect(
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
                 continue
 
+        paging_state, sin_s, sout_s, faults_s = _call_paging_stats(paging_state, dt, step_mem)
+        sin_samples.append(sin_s)
+        sout_samples.append(sout_s)
+        fault_samples.append(faults_s)
+
         if progress_cb is not None:
-            progress_cb(min(0.95, (step + 1) / steps))
+            progress_cb(min(0.95, max((step + 1) / steps, (time.monotonic() - start_t) / duration_s)))
+
+        if time.monotonic() >= deadline and len(ram_pct_samples) >= 2:
+            break
 
     vm_final = psutil.virtual_memory()
     total_mb = int(vm_final.total // (1024 * 1024))
