@@ -21,14 +21,15 @@ DATA_DIR = ROOT_DIR / "data"
 def stop_hog_processes() -> list[int]:
     """Terminate all running lab/hog.py processes safely."""
     killed: list[int] = []
-    my_pid = os.getpid()
-    for proc in psutil.process_iter(["pid", "cmdline"]):
+    protected_pids = {os.getpid(), os.getppid()}
+    for proc in psutil.process_iter(["pid", "name", "cmdline"]):
         try:
             pid = proc.info["pid"]
-            if pid == my_pid:
+            if pid in protected_pids:
                 continue
-            cmdline = " ".join(proc.info.get("cmdline") or []).lower()
-            if "hog.py" in cmdline:
+            pname = (proc.info.get("name") or "").lower()
+            args = proc.info.get("cmdline") or []
+            if "python" in pname and any(Path(a).name.lower() == "hog.py" for a in args):
                 proc.terminate()
                 try:
                     proc.wait(timeout=3)

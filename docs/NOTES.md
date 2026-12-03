@@ -1,10 +1,10 @@
 # Revive — Engineering Notes
 
 ## STATUS
-- **Milestones done:** M1 (Contract, simulate mode, API skeleton), M2 (Demo lab), M3 (Real collector + OS isolation), M4 (Analysis engine)
-- **Current milestone:** M5 — Safety and actions (`core/whitelist.py`, `core/undo.py`, `core/actions.py`)
-- **What is next:** Implement `core/undo.py`, `core/actions.py`, comprehensive + red-team tests, run M5 acceptance, git commit, then M6.
-- **Known issues:** On Windows, `psutil.Process.memory_info().num_page_faults` includes soft faults (~8000+/s on a busy 16 GB desktop), which can max out the `paging` penalty (divisor 20) even when RAM is ~77%. Documented for calibration & limitations.
+- **Milestones done:** M1 (Contract, simulate mode, API skeleton), M2 (Demo lab), M3 (Real collector + OS isolation), M4 (Analysis engine), M5 (Safety whitelist, undo log, reversible actions)
+- **Current milestone:** M6 — Verification and real-mode API (`core/verify.py`, `app.py`)
+- **What is next:** Implement `core/verify.py` and replace real-mode stubs in `app.py`, run M6 acceptance (`POST /scan`, `POST /actions/apply`, `POST /verify`), git commit, then M7.
+- **Known issues:** Fixed `lab/reset.py` `stop_hog_processes()` so it checks `python` process name + exact `hog.py` script arg instead of substring match on shell command lines (which otherwise matched a PowerShell parent invoking `hog.py` in `-Command`). On Windows, `winreg` HKCU operations require `BypassSandbox: true` when executed via the agent tool.
 - **Environment:** Windows 11, Python 3.12.10, 15,828 MB RAM (~80% baseline usage).
 
 ## Architecture

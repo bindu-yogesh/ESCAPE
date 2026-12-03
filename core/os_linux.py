@@ -99,3 +99,57 @@ def get_process_owner(proc: Any) -> str | None:
         return proc.username()
     except Exception:
         return None
+
+
+def get_lower_priority_value() -> int:
+    """Return the Linux nice value for background throttling."""
+    return 10
+
+
+def _validate_desktop_name(name: str) -> str:
+    if not name or "/" in name or "\\" in name or ".." in name or "\x00" in name or not name.endswith(".desktop"):
+        raise ValueError(f"Malformed autostart target '{name}'.")
+    return name
+
+
+def read_startup_entry(target_id: str) -> dict[str, Any]:
+    """Read and validate a Linux autostart .desktop entry before disabling it."""
+    if not target_id.startswith("autostart-"):
+        raise ValueError(f"Unsupported or malformed startup target '{target_id}'.")
+    fname = _validate_desktop_name(target_id[len("autostart-"):])
+    autostart_dir = Path.home() / ".config" / "autostart"
+    fpath = autostart_dir / fname
+    if not fpath.is_file():
+        raise FileNotFoundError(f"Autostart file '{fname}' was not found.")
+    display_name = fpath.stem
+    for line in fpath.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if line.startswith("Name="):
+            val = line.split("=", 1)[1].strip()
+            if val:
+                display_name = val
+            break
+    if is_startup_protected(display_name):
+        raise PermissionError(f"Startup item '{display_name}' is protected and cannot be disabled.")
+    return {
+        "kind": "desktop",
+        "name": display_name,
+        "path": str(fpath),
+        "disabled_path": str(fpath) + ".revive-disabled",
+        "source": "~/.config/autostart",
+    }
+
+
+def disable_startup_entry(before: dict[str, Any]) -> dict[str, Any]:
+    """Rename X.desktop to X.desktop.revive-disabled."""
+    src = Path(before["path"])
+    dst = Path(before["disabled_path"])
+    src.rename(dst)
+    return {"disabled": True, "disabled_path": str(dst)}
+
+
+def restore_startup_entry(before: dict[str, Any]) -> dict[str, Any]:
+    """Rename X.desktop.revive-disabled back to X.desktop."""
+    src = Path(before["disabled_path"])
+    dst = Path(before["path"])
+    src.rename(dst)
+    return {"restored": True, "path": str(dst)}

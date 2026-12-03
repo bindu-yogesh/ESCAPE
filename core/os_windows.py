@@ -132,3 +132,84 @@ def get_process_owner(proc: Any) -> str | None:
         return proc.username()
     except Exception:
         return None
+
+
+def get_lower_priority_value() -> int:
+    """Return the Windows priority class constant for background throttling."""
+    return int(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+
+
+def _validate_single_name(name: str) -> str:
+    if not name or "/" in name or "\\" in name or ".." in name or "\x00" in name:
+        raise ValueError(f"Malformed startup target name '{name}'.")
+    return name
+
+
+def read_startup_entry(target_id: str) -> dict[str, Any]:
+    """Read and validate a Windows startup entry before disabling it."""
+    import winreg
+
+    if target_id.startswith("hkcu-run-"):
+        name = _validate_single_name(target_id[len("hkcu-run-"):])
+        if is_startup_protected(name):
+            raise PermissionError(f"Startup item '{name}' is protected and cannot be disabled.")
+        subkey = r"Software\Microsoft\Windows\CurrentVersion\Run"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey, 0, winreg.KEY_READ) as key:
+            val, typ = winreg.QueryValueEx(key, name)
+        return {"kind": "registry", "hive": "HKCU", "subkey": subkey, "name": name, "value": val, "reg_type": int(typ), "source": "HKCU\\Run"}
+
+    if target_id.startswith("hklm-run-"):
+        name = _validate_single_name(target_id[len("hklm-run-"):])
+        if is_startup_protected(name):
+            raise PermissionError(f"Startup item '{name}' is protected and cannot be disabled.")
+        if not ctypes.windll.shell32.IsUserAnAdmin():
+            raise PermissionError("Administrator privileges are required to modify HKLM startup items.")
+        subkey = r"Software\Microsoft\Windows\CurrentVersion\Run"
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, subkey, 0, winreg.KEY_READ) as key:
+            val, typ = winreg.QueryValueEx(key, name)
+        return {"kind": "registry", "hive": "HKLM", "subkey": subkey, "name": name, "value": val, "reg_type": int(typ), "source": "HKLM\\Run"}
+
+    if target_id.startswith("startup-folder-"):
+        fname = _validate_single_name(target_id[len("startup-folder-"):])
+        if is_startup_protected(fname):
+            raise PermissionError(f"Startup item '{fname}' is protected and cannot be disabled.")
+        appdata = os.environ.get("APPDATA", "")
+        startup_dir = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+        fpath = startup_dir / fname
+        if not fpath.is_file():
+            raise FileNotFoundError(f"Startup file '{fname}' was not found.")
+        return {"kind": "file", "name": fname, "path": str(fpath), "disabled_path": str(fpath) + ".revive-disabled", "source": "StartupFolder"}
+
+    raise ValueError(f"Unsupported or malformed startup target '{target_id}'.")
+
+
+def disable_startup_entry(before: dict[str, Any]) -> dict[str, Any]:
+    """Disable a previously validated Windows startup entry."""
+    import winreg
+
+    if before["kind"] == "registry":
+        hive = winreg.HKEY_CURRENT_USER if before["hive"] == "HKCU" else winreg.HKEY_LOCAL_MACHINE
+        with winreg.OpenKey(hive, before["subkey"], 0, winreg.KEY_SET_VALUE) as key:
+            winreg.DeleteValue(key, before["name"])
+        return {"disabled": True, "hive": before["hive"], "name": before["name"]}
+
+    src = Path(before["path"])
+    dst = Path(before["disabled_path"])
+    src.rename(dst)
+    return {"disabled": True, "disabled_path": str(dst)}
+
+
+def restore_startup_entry(before: dict[str, Any]) -> dict[str, Any]:
+    """Restore a disabled Windows startup entry from its recorded `before` state."""
+    import winreg
+
+    if before["kind"] == "registry":
+        hive = winreg.HKEY_CURRENT_USER if before["hive"] == "HKCU" else winreg.HKEY_LOCAL_MACHINE
+        with winreg.OpenKey(hive, before["subkey"], 0, winreg.KEY_SET_VALUE) as key:
+            winreg.SetValueEx(key, before["name"], 0, int(before["reg_type"]), before["value"])
+        return {"restored": True, "hive": before["hive"], "name": before["name"]}
+
+    src = Path(before["disabled_path"])
+    dst = Path(before["path"])
+    src.rename(dst)
+    return {"restored": True, "path": str(dst)}
