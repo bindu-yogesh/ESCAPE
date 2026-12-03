@@ -1,0 +1,179 @@
+"""Cross-platform system telemetry collector."""
+
+from __future__ import annotations
+
+import platform
+import time
+from typing import Callable
+
+import psutil
+
+from core.whitelist import is_protected
+from schemas import CpuInfo, ProcessInfo, RamInfo, Snapshot, SwapInfo
+
+if platform.system() == "Windows":
+    from core import os_windows as _os_mod
+else:
+    from core import os_linux as _os_mod
+
+
+def resolve_display_name(raw_name: str, cmdline: list[str] | None) -> str:
+    """Use `--name` value for processes launched from lab/hog.py."""
+    if cmdline:
+        joined = " ".join(cmdline).lower()
+        if "hog.py" in joined:
+            for idx, arg in enumerate(cmdline):
+                if arg == "--name" and idx + 1 < len(cmdline):
+                    return cmdline[idx + 1]
+                if arg.startswith("--name="):
+                    return arg.split("=", 1)[1]
+    return raw_name
+
+
+def collect(
+    duration_s: float = 10.0,
+    interval_s: float = 1.0,
+    progress_cb: Callable[[float], None] | None = None,
+) -> Snapshot:
+    """Sample RAM, swap/pagefile, page faults, CPU, processes, and startup items."""
+    duration_s = max(0.5, float(duration_s))
+    interval_s = max(0.2, min(float(interval_s), duration_s))
+
+    proc_cache: dict[int, psutil.Process] = {}
+    proc_cpu_samples: dict[int, list[float]] = {}
+    proc_meta: dict[int, tuple[str, str, str | None, float]] = {}
+
+    # Prime CPU counters and initial paging counters
+    psutil.cpu_percent(interval=None)
+    for proc in psutil.process_iter(["pid", "name"]):
+        try:
+            pid = proc.pid
+            if pid == 0:
+                continue
+            proc.cpu_percent(interval=None)
+            proc_cache[pid] = proc
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            continue
+
+    paging_state, _, _, _ = _os_mod.get_paging_stats(None, 0.0)
+    prev_t = time.monotonic()
+
+    ram_pct_samples: list[float] = []
+    avail_mb_samples: list[int] = []
+    swap_pct_samples: list[float] = []
+    sin_samples: list[float] = []
+    sout_samples: list[float] = []
+    fault_samples: list[float] = []
+    cpu_samples: list[float] = []
+
+    elapsed = 0.0
+    steps = max(1, int(round(duration_s / interval_s)))
+    step_sleep = duration_s / steps
+
+    for step in range(steps):
+        time.sleep(step_sleep)
+        now_t = time.monotonic()
+        dt = max(0.05, now_t - prev_t)
+        prev_t = now_t
+        elapsed += dt
+
+        vm = psutil.virtual_memory()
+        try:
+            sw_pct = float(psutil.swap_memory().percent)
+        except (RuntimeError, OSError):
+            sw_pct = 0.0
+        ram_pct_samples.append(float(vm.percent))
+        avail_mb_samples.append(int(vm.available // (1024 * 1024)))
+        swap_pct_samples.append(sw_pct)
+        cpu_samples.append(float(psutil.cpu_percent(interval=None)))
+
+        paging_state, sin_s, sout_s, faults_s = _os_mod.get_paging_stats(paging_state, dt)
+        sin_samples.append(sin_s)
+        sout_samples.append(sout_s)
+        fault_samples.append(faults_s)
+
+        for proc in psutil.process_iter(["pid", "name"]):
+            try:
+                pid = proc.pid
+                if pid == 0:
+                    continue
+                cached = proc_cache.get(pid)
+                if cached is None:
+                    proc.cpu_percent(interval=None)
+                    proc_cache[pid] = proc
+                    cpu_val = 0.0
+                else:
+                    cpu_val = float(cached.cpu_percent(interval=None))
+                rss_mb = proc.memory_info().rss / (1024 * 1024)
+                if pid not in proc_meta:
+                    raw_name = proc.info.get("name") or proc.name()
+                    try:
+                        cmd = proc.cmdline()
+                    except (psutil.AccessDenied, psutil.NoSuchProcess):
+                        cmd = None
+                    try:
+                        exe = proc.exe()
+                    except (psutil.AccessDenied, psutil.NoSuchProcess):
+                        exe = None
+                    display = resolve_display_name(raw_name, cmd)
+                    proc_meta[pid] = (display, raw_name, exe, rss_mb)
+                else:
+                    display, raw_name, exe, _ = proc_meta[pid]
+                    proc_meta[pid] = (display, raw_name, exe, rss_mb)
+                proc_cpu_samples.setdefault(pid, []).append(cpu_val)
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
+                continue
+
+        if progress_cb is not None:
+            progress_cb(min(0.95, (step + 1) / steps))
+
+    vm_final = psutil.virtual_memory()
+    total_mb = int(vm_final.total // (1024 * 1024))
+    cores = psutil.cpu_count(logical=True) or 1
+
+    # Normalize per-process CPU% across logical cores so a single-core 100% loop isn't >100% total CPU
+    processes: list[ProcessInfo] = []
+    for pid, (display, raw_name, exe, rss_mb) in proc_meta.items():
+        samples = proc_cpu_samples.get(pid, [0.0])
+        avg_proc_cpu = (sum(samples) / len(samples)) / cores
+        avg_proc_cpu = round(min(100.0, max(0.0, avg_proc_cpu)), 1)
+        processes.append(
+            ProcessInfo(
+                pid=pid,
+                name=display,
+                rss_mb=round(rss_mb, 1),
+                cpu_pct=avg_proc_cpu,
+                idle=avg_proc_cpu < 1.0,
+                protected=is_protected(raw_name, exe_path=exe, pid=pid),
+                impact=0.0,
+            )
+        )
+
+    processes.sort(key=lambda p: p.rss_mb, reverse=True)
+    top_processes = processes[:25]
+
+    startup_items = _os_mod.get_startup_items()
+
+    if progress_cb is not None:
+        progress_cb(1.0)
+
+    return Snapshot(
+        ts=int(time.time()),
+        ram=RamInfo(
+            total_mb=total_mb,
+            used_pct=round(sum(ram_pct_samples) / len(ram_pct_samples), 1),
+            avail_mb=int(round(sum(avail_mb_samples) / len(avail_mb_samples))),
+        ),
+        swap=SwapInfo(
+            used_pct=round(sum(swap_pct_samples) / len(swap_pct_samples), 1),
+            sin_per_s=round(sum(sin_samples) / len(sin_samples), 1),
+            sout_per_s=round(sum(sout_samples) / len(sout_samples), 1),
+        ),
+        faults_per_s=round(sum(fault_samples) / len(fault_samples), 1),
+        cpu=CpuInfo(
+            avg_pct=round(sum(cpu_samples) / len(cpu_samples), 1),
+            cores=cores,
+        ),
+        processes=top_processes,
+        startup=startup_items,
+    )

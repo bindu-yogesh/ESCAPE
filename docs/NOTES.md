@@ -1,10 +1,10 @@
 # Revive — Engineering Notes
 
 ## STATUS
-- **Milestones done:** M1 (Contract, simulate mode, API skeleton), M2 (Demo lab)
-- **Current milestone:** M3 — Real collector (`core/collector.py`, `core/os_windows.py`, `core/os_linux.py`)
-- **What is next:** Implement M3 OS collectors and `core/collector.py`, run M3 acceptance & mocked psutil tests, git commit, then M4.
-- **Known issues:** Windows `winreg` HKCU Run registry operations require running outside the terminal sandbox (`BypassSandbox: true` during development) because the sandbox blocks registry access. `lab/hog.py` works inside the sandbox.
+- **Milestones done:** M1 (Contract, simulate mode, API skeleton), M2 (Demo lab), M3 (Real collector + OS isolation)
+- **Current milestone:** M4 — Analysis engine (`core/score.py`, `core/analyzer.py`, `core/explain.py`)
+- **What is next:** Implement M4 scoring, bottleneck classifier, explanations, calibration CLI (`python -m core.analyzer`), and unit tests, then git commit.
+- **Known issues:** Windows `winreg` HKCU Run registry operations require running outside the terminal sandbox (`BypassSandbox: true`). Added `MemCompression` to protected names after observing it in real `collect(3)` output, and guarded `psutil.swap_memory()` PDH counter errors and `Path.exists()` permission errors.
 - **Environment:** Windows 11, Python 3.12.10, 15,828 MB RAM (~80% baseline usage).
 
 ## Architecture
