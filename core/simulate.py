@@ -7,12 +7,12 @@ import time
 from typing import Any
 
 from core.analyzer import analyze as _analyze_snapshot
+from core.verify import compare as _compare_snapshots
 from schemas import (
     ActionRecord,
     ActionRequest,
     Analysis,
     CpuInfo,
-    Deltas,
     ProcessInfo,
     RamInfo,
     Snapshot,
@@ -392,25 +392,7 @@ class SimulateState:
                 ),
             ]
 
-        before_an = _analyze_snapshot(before_snap)
-        after_an = _analyze_snapshot(after_snap)
-        disabled_count = sum(1 for a in applied if a.type == "disable_startup" and a.status == "applied")
-        estimated = []
-        if disabled_count > 0:
-            estimated.append(f"Estimated ~{disabled_count * 2}s boot-time saving ({disabled_count} startup item(s) disabled x 2s/item)")
-        report = VerifyReport(
-            before=before_an,
-            after=after_an,
-            deltas=Deltas(
-                score=after_an.score - before_an.score,
-                avail_mb=after_snap.ram.avail_mb - before_snap.ram.avail_mb,
-                swap_io_per_s=round((after_snap.swap.sin_per_s + after_snap.swap.sout_per_s) - (before_snap.swap.sin_per_s + before_snap.swap.sout_per_s), 1),
-                cpu_pct=round(after_snap.cpu.avg_pct - before_snap.cpu.avg_pct, 1),
-                startup_count=len(after_snap.startup) - len(before_snap.startup),
-            ),
-            actions=applied,
-            estimated=estimated,
-        )
+        report = _compare_snapshots(before_snap, after_snap, applied)
         self.last_report = report
         return report
 
