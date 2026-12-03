@@ -41,7 +41,8 @@ def collect(
 
     proc_cache: dict[int, psutil.Process] = {}
     proc_cpu_samples: dict[int, list[float]] = {}
-    proc_meta: dict[int, tuple[str, str, str | None, float]] = {}
+    proc_rss: dict[int, float] = {}
+    proc_names: dict[int, tuple[str, str]] = {}
 
     # Prime CPU counters and initial paging counters
     psutil.cpu_percent(interval=None)
@@ -52,11 +53,20 @@ def collect(
                 continue
             proc.cpu_percent(interval=None)
             proc_cache[pid] = proc
+            raw_name = proc.info.get("name") or proc.name()
+            display = raw_name
+            if "python" in raw_name.lower():
+                try:
+                    display = resolve_display_name(raw_name, proc.cmdline())
+                except (psutil.AccessDenied, psutil.NoSuchProcess):
+                    pass
+            proc_names[pid] = (display, raw_name)
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
             continue
 
     paging_state, _, _, _ = _os_mod.get_paging_stats(None, 0.0)
-    prev_t = time.monotonic()
+    start_t = time.monotonic()
+    prev_t = start_t
 
     ram_pct_samples: list[float] = []
     avail_mb_samples: list[int] = []
@@ -66,16 +76,18 @@ def collect(
     fault_samples: list[float] = []
     cpu_samples: list[float] = []
 
-    elapsed = 0.0
     steps = max(1, int(round(duration_s / interval_s)))
-    step_sleep = duration_s / steps
+    step_dt = duration_s / steps
 
     for step in range(steps):
-        time.sleep(step_sleep)
+        target_t = start_t + (step + 1) * step_dt
+        sleep_for = target_t - time.monotonic()
+        if sleep_for > 0.01:
+            time.sleep(sleep_for)
+
         now_t = time.monotonic()
         dt = max(0.05, now_t - prev_t)
         prev_t = now_t
-        elapsed += dt
 
         vm = psutil.virtual_memory()
         try:
@@ -105,21 +117,16 @@ def collect(
                 else:
                     cpu_val = float(cached.cpu_percent(interval=None))
                 rss_mb = proc.memory_info().rss / (1024 * 1024)
-                if pid not in proc_meta:
+                if pid not in proc_names:
                     raw_name = proc.info.get("name") or proc.name()
-                    try:
-                        cmd = proc.cmdline()
-                    except (psutil.AccessDenied, psutil.NoSuchProcess):
-                        cmd = None
-                    try:
-                        exe = proc.exe()
-                    except (psutil.AccessDenied, psutil.NoSuchProcess):
-                        exe = None
-                    display = resolve_display_name(raw_name, cmd)
-                    proc_meta[pid] = (display, raw_name, exe, rss_mb)
-                else:
-                    display, raw_name, exe, _ = proc_meta[pid]
-                    proc_meta[pid] = (display, raw_name, exe, rss_mb)
+                    display = raw_name
+                    if "python" in raw_name.lower():
+                        try:
+                            display = resolve_display_name(raw_name, proc.cmdline())
+                        except (psutil.AccessDenied, psutil.NoSuchProcess):
+                            pass
+                    proc_names[pid] = (display, raw_name)
+                proc_rss[pid] = rss_mb
                 proc_cpu_samples.setdefault(pid, []).append(cpu_val)
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
                 continue
@@ -131,26 +138,32 @@ def collect(
     total_mb = int(vm_final.total // (1024 * 1024))
     cores = psutil.cpu_count(logical=True) or 1
 
-    # Normalize per-process CPU% across logical cores so a single-core 100% loop isn't >100% total CPU
-    processes: list[ProcessInfo] = []
-    for pid, (display, raw_name, exe, rss_mb) in proc_meta.items():
+    ranked_pids = sorted(proc_rss.keys(), key=lambda p: proc_rss[p], reverse=True)[:25]
+    top_processes: list[ProcessInfo] = []
+    for pid in ranked_pids:
+        display, raw_name = proc_names[pid]
+        rss_mb = proc_rss[pid]
         samples = proc_cpu_samples.get(pid, [0.0])
         avg_proc_cpu = (sum(samples) / len(samples)) / cores
         avg_proc_cpu = round(min(100.0, max(0.0, avg_proc_cpu)), 1)
-        processes.append(
+        exe_path: str | None = None
+        cached_proc = proc_cache.get(pid)
+        if cached_proc is not None:
+            try:
+                exe_path = cached_proc.exe()
+            except (psutil.AccessDenied, psutil.NoSuchProcess, psutil.ZombieProcess, OSError):
+                exe_path = None
+        top_processes.append(
             ProcessInfo(
                 pid=pid,
                 name=display,
                 rss_mb=round(rss_mb, 1),
                 cpu_pct=avg_proc_cpu,
                 idle=avg_proc_cpu < 1.0,
-                protected=is_protected(raw_name, exe_path=exe, pid=pid),
+                protected=is_protected(raw_name, exe_path=exe_path, pid=pid),
                 impact=0.0,
             )
         )
-
-    processes.sort(key=lambda p: p.rss_mb, reverse=True)
-    top_processes = processes[:25]
 
     startup_items = _os_mod.get_startup_items()
 

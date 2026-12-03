@@ -1,10 +1,10 @@
 # Revive — Engineering Notes
 
 ## STATUS
-- **Milestones done:** M1 (Contract, simulate mode, API skeleton), M2 (Demo lab), M3 (Real collector + OS isolation)
-- **Current milestone:** M4 — Analysis engine (`core/score.py`, `core/analyzer.py`, `core/explain.py`)
-- **What is next:** Implement M4 scoring, bottleneck classifier, explanations, calibration CLI (`python -m core.analyzer`), and unit tests, then git commit.
-- **Known issues:** Windows `winreg` HKCU Run registry operations require running outside the terminal sandbox (`BypassSandbox: true`). Added `MemCompression` to protected names after observing it in real `collect(3)` output, and guarded `psutil.swap_memory()` PDH counter errors and `Path.exists()` permission errors.
+- **Milestones done:** M1 (Contract, simulate mode, API skeleton), M2 (Demo lab), M3 (Real collector + OS isolation), M4 (Analysis engine)
+- **Current milestone:** M5 — Safety and actions (`core/whitelist.py`, `core/undo.py`, `core/actions.py`)
+- **What is next:** Implement `core/undo.py`, `core/actions.py`, comprehensive + red-team tests, run M5 acceptance, git commit, then M6.
+- **Known issues:** On Windows, `psutil.Process.memory_info().num_page_faults` includes soft faults (~8000+/s on a busy 16 GB desktop), which can max out the `paging` penalty (divisor 20) even when RAM is ~77%. Documented for calibration & limitations.
 - **Environment:** Windows 11, Python 3.12.10, 15,828 MB RAM (~80% baseline usage).
 
 ## Architecture

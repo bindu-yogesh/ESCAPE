@@ -6,19 +6,17 @@ import copy
 import time
 from typing import Any
 
+from core.analyzer import analyze as _analyze_snapshot
 from schemas import (
     ActionRecord,
     ActionRequest,
     Analysis,
-    Cause,
     CpuInfo,
     Deltas,
-    Explanation,
     ProcessInfo,
     RamInfo,
     Snapshot,
     StartupItem,
-    Subscores,
     SwapInfo,
     VerifyReport,
 )
@@ -153,135 +151,6 @@ def _build_base_snapshot(scenario: str) -> Snapshot:
         cpu=CpuInfo(avg_pct=18.0, cores=4),
         processes=processes,
         startup=startup,
-    )
-
-
-def _clamp(val: float, lo: float, hi: float) -> float:
-    return max(lo, min(hi, val))
-
-
-def _analyze_snapshot(snap: Snapshot) -> Analysis:
-    """Compute Analysis from a Snapshot using the Revive scoring contract."""
-    mem_pen = round(35 * _clamp((snap.ram.used_pct - 60) / (95 - 60), 0.0, 1.0))
-    paging_x = (
-        snap.swap.sin_per_s + snap.swap.sout_per_s
-        if (snap.swap.sin_per_s > 0 or snap.swap.sout_per_s > 0)
-        else snap.faults_per_s / 20.0
-    )
-    paging_pen = round(25 * _clamp((paging_x - 0) / (400 - 0), 0.0, 1.0))
-    cpu_pen = round(20 * _clamp((snap.cpu.avg_pct - 50) / (95 - 50), 0.0, 1.0))
-    non_prot_startup = [s for s in snap.startup if not s.protected]
-    startup_pen = round(20 * _clamp((len(non_prot_startup) - 5) / (20 - 5), 0.0, 1.0))
-
-    score = int(_clamp(100 - (mem_pen + paging_pen + cpu_pen + startup_pen), 0, 100))
-
-    ratios = {
-        "memory": mem_pen / 35.0,
-        "paging": paging_pen / 25.0,
-        "cpu": cpu_pen / 20.0,
-        "startup": startup_pen / 20.0,
-    }
-    if score >= 80:
-        bottleneck = "healthy"
-    elif ratios["paging"] > 0.6 and snap.cpu.avg_pct < 50 and ratios["memory"] < 0.5:
-        bottleneck = "io-bound"
-    else:
-        top_key = max(ratios, key=lambda k: ratios[k])
-        if top_key in ("memory", "paging"):
-            bottleneck = "memory-bound"
-        elif top_key == "cpu":
-            bottleneck = "cpu-bound"
-        else:
-            bottleneck = "startup-bloat"
-
-    total_ram = max(snap.ram.total_mb, 1)
-    updated_procs: list[ProcessInfo] = []
-    for p in snap.processes:
-        impact = 0.6 * (p.rss_mb / total_ram) + 0.4 * (p.cpu_pct / 100.0)
-        if p.idle and p.rss_mb > 150:
-            impact += 0.15
-        impact = round(_clamp(impact, 0.0, 1.0), 3)
-        updated_procs.append(p.model_copy(update={"impact": impact}))
-
-    causes: list[Cause] = []
-    non_prot_procs = sorted([p for p in updated_procs if not p.protected], key=lambda x: x.impact, reverse=True)[:5]
-    for p in non_prot_procs:
-        action = "suspend" if p.idle else "lower_priority"
-        reason = (
-            f"Uses {p.rss_mb:.0f} MB while idle ({p.cpu_pct:.1f}% CPU)."
-            if p.idle
-            else f"Uses {p.rss_mb:.0f} MB RAM and {p.cpu_pct:.1f}% CPU."
-        )
-        causes.append(
-            Cause(
-                kind="process",
-                id=str(p.pid),
-                label=p.name,
-                impact=p.impact,
-                suggested_action=action,
-                reason=reason,
-            )
-        )
-
-    if non_prot_startup:
-        s_impact = round(min(0.4, 0.5 / len(non_prot_startup)), 3)
-        for s in non_prot_startup[:3]:
-            causes.append(
-                Cause(
-                    kind="startup",
-                    id=s.id,
-                    label=s.name,
-                    impact=s_impact,
-                    suggested_action="disable_startup",
-                    reason=f"Launches automatically at login from {s.source}, adding boot and background memory load.",
-                )
-            )
-    causes.sort(key=lambda c: c.impact, reverse=True)
-
-    explanations = {
-        "memory-bound": Explanation(
-            title="Your RAM is nearly full, causing heavy paging",
-            text=f"RAM is at {snap.ram.used_pct:.0f}% ({snap.ram.avail_mb} MB free) and swap activity is {paging_x:.0f}/s. The system spends time shuffling pages between RAM and disk instead of running your apps.",
-            concept="Virtual memory and paging",
-            analogy="RAM is your desk and the disk is a filing cabinet; when the desk is full the OS keeps walking back and forth to the cabinet.",
-            lesson="Virtual memory lets apps use more memory than physical RAM by moving inactive pages to a pagefile on disk. Because storage is thousands of times slower than RAM, constant paging makes every click feel frozen. Freeing or pausing idle memory-heavy apps lets active programs stay on the desk.",
-        ),
-        "cpu-bound": Explanation(
-            title="Your processor is saturated by active tasks",
-            text=f"CPU usage is averaging {snap.cpu.avg_pct:.0f}% across {snap.cpu.cores} cores. Apps are waiting in line for CPU time, making the interface stutter.",
-            concept="Process scheduling and priority",
-            analogy="The CPU cores are checkout lanes at a busy store; when one shopper brings three overflowing carts, everyone behind them waits.",
-            lesson="The OS scheduler shares CPU cores across competing threads using time slices and priority levels. Lowering the priority of a noisy background task tells the scheduler to run your foreground window first. The background task still finishes without losing work.",
-        ),
-        "startup-bloat": Explanation(
-            title="Too many apps launch automatically at startup",
-            text=f"Found {len(non_prot_startup)} non-essential startup items waiting to run at sign-in alongside {snap.ram.used_pct:.0f}% RAM use. Background updaters and chat apps claim memory before you open your first window.",
-            concept="Startup and boot load",
-            analogy="Startup apps are like turning on every kitchen appliance before you even decide to cook breakfast.",
-            lesson="Every program registered in startup keys launches as soon as you log in and contends for disk, CPU, and RAM. Disabling unneeded startup items does not uninstall those apps—you can still open them manually anytime. Fewer automatic launches shorten boot time and keep baseline RAM free.",
-        ),
-        "io-bound": Explanation(
-            title="Heavy disk paging is slowing responsiveness",
-            text=f"Paging activity is {paging_x:.0f}/s even though CPU is only {snap.cpu.avg_pct:.0f}%. The system is stalled waiting on storage reads and writes.",
-            concept="Disk I/O and thrashing",
-            analogy="A fast chef cannot cook any faster if the pantry door only lets one ingredient through at a time.",
-            lesson="When the OS spends more time moving pages to and from disk than executing instructions, the condition is called thrashing. Even low CPU utilization feels sluggish because threads block waiting on disk I/O. Reducing memory pressure stops the thrashing loop.",
-        ),
-        "healthy": Explanation(
-            title="Your system looks healthy and balanced",
-            text=f"RAM is at {snap.ram.used_pct:.0f}% ({snap.ram.avail_mb} MB free) and CPU is {snap.cpu.avg_pct:.0f}%. No single bottleneck is starving your active apps.",
-            concept="Healthy system",
-            analogy="Your desk has plenty of room, the checkout lanes are clear, and nothing unnecessary is running in the background.",
-            lesson="A healthy system keeps working sets inside physical RAM with minimal swap I/O and low idle CPU contention. Keeping startup lists lean preserves this headroom as you install new software. Re-scan whenever the machine starts feeling sluggish.",
-        ),
-    }
-
-    return Analysis(
-        score=score,
-        bottleneck=bottleneck,  # type: ignore[arg-type]
-        subscores=Subscores(memory=mem_pen, paging=paging_pen, cpu=cpu_pen, startup=startup_pen),
-        explanation=explanations[bottleneck],
-        causes=causes,
     )
 
 
