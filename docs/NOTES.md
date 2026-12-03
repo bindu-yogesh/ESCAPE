@@ -1,10 +1,10 @@
 # Revive — Engineering Notes
 
 ## STATUS
-- **Milestones done:** M1 (Contract, simulate mode, API skeleton)
-- **Current milestone:** M2 — Demo lab (`lab/hog.py`, `lab/fake_startup.py`, `lab/reset.py`, `lab/README.md`)
-- **What is next:** Implement M2 demo lab scripts, run acceptance recipes, git commit, then start M3 (collector).
-- **Known issues:** None. Real-mode API endpoints return 501/409 until M3–M6.
+- **Milestones done:** M1 (Contract, simulate mode, API skeleton), M2 (Demo lab)
+- **Current milestone:** M3 — Real collector (`core/collector.py`, `core/os_windows.py`, `core/os_linux.py`)
+- **What is next:** Implement M3 OS collectors and `core/collector.py`, run M3 acceptance & mocked psutil tests, git commit, then M4.
+- **Known issues:** Windows `winreg` HKCU Run registry operations require running outside the terminal sandbox (`BypassSandbox: true` during development) because the sandbox blocks registry access. `lab/hog.py` works inside the sandbox.
 - **Environment:** Windows 11, Python 3.12.10, 15,828 MB RAM (~80% baseline usage).
 
 ## Architecture
