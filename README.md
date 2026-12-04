@@ -9,6 +9,8 @@ Revive is an Open Innovation **Computer Health Intelligence and Performance Opti
 ## Architecture
 ```text
 
+
+
 +-----------------------------------------------------------------------------+
 |  web/ (Oatstone Light & Dark Design System · Horizontal 4-Group Navigation) |
 |  MONITOR:   Scan · Digital Twin · Predictive Doctor · Fleet Intelligence    |
@@ -53,6 +55,9 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
+
+
+
 
 ## Running Revive
 - **Live mode (measures your real PC):**
@@ -101,6 +106,7 @@ Use the controlled workload scripts in `lab/` instead of real applications durin
 - **Simulated vs Live Scope:** Default safe demo runs use `REVIVE_SIMULATE=1` (`REVIVE_NO_BROWSER=1` optional) so zero real OS processes, registry entries, or user files are modified. Real-mode telemetry works natively on Windows 11 via PDH disk paging + `GetPerformanceInfo`; Linux (`core/os_linux.py`) paths remain tested via unit tests/mocks rather than a live Linux kernel.
 - **Estimated Metrics:** Disabled startup boot-time savings (`~2s`/item), What-If projections, Fleet Intelligence comparison nodes, and Predictive Doctor 5/15/30-minute trend bounds are transparent deterministic estimates rather than physical guarantees.
 - **Privilege Boundaries:** Standard user sessions cannot edit `HKLM\Run` entries or protected kernel/OS processes (`is_protected`).
+
 
 ## Implemented Documentation
 - `docs/REVIVE_OPEN_INNOVATION_IMPLEMENTATION_REPORT.md` — Complete 15-feature architecture, safety verification, test outputs, and Oatstone UI report.
