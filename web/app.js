@@ -42,6 +42,10 @@
     },
     homeHealthHeadline: document.getElementById("home-health-headline"),
     homeHealthSummary: document.getElementById("home-health-summary"),
+    homeHealthScoreRing: document.getElementById("home-health-score-ring"),
+    homeHealthScore: document.getElementById("home-health-score"),
+    homeHealthScoreStatus: document.getElementById("home-health-score-status"),
+    homeHealthScoreDescription: document.getElementById("home-health-score-description"),
     lastScanLine: document.getElementById("last-scan-line"),
     scanBtn: document.getElementById("scan-btn"),
     scanProgressWrap: document.getElementById("scan-progress-wrap"),
@@ -341,6 +345,31 @@
       } else {
         els.homePulseAlertCard.classList.add("hidden");
       }
+    }
+
+    // Display the score already calculated by the existing analyzer.
+    if (an && snap && Number.isFinite(Number(an.score))) {
+      const score = Math.max(0, Math.min(100, Math.round(Number(an.score))));
+      const healthy = an.bottleneck === "healthy";
+
+      els.homeHealthScore.textContent = String(score);
+      els.homeHealthScoreRing.style.setProperty("--score-angle", `${score * 3.6}deg`);
+      els.homeHealthScoreRing.setAttribute("aria-valuenow", String(score));
+      els.homeHealthScoreRing.classList.toggle("is-healthy", healthy);
+      els.homeHealthScoreRing.classList.toggle("is-attention", !healthy);
+
+      els.homeHealthScoreStatus.textContent = healthy ? "Healthy" : "Needs attention";
+      els.homeHealthScoreDescription.textContent = healthy
+        ? "Your current system load looks steady."
+        : (an.explanation.title || "Your computer is under extra load.");
+    } else {
+      els.homeHealthScore.textContent = "?";
+      els.homeHealthScoreRing.style.setProperty("--score-angle", "0deg");
+      els.homeHealthScoreRing.setAttribute("aria-valuenow", "0");
+      els.homeHealthScoreRing.classList.remove("is-healthy", "is-attention");
+      els.homeHealthScoreStatus.textContent = "Awaiting checkup";
+      els.homeHealthScoreDescription.textContent =
+        "Run your first checkup to see how your computer is doing.";
     }
 
     if (an && snap) {

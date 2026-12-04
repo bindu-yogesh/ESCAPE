@@ -80,6 +80,25 @@
               <button type="button" class="btn btn-secondary nav-jump" data-jump="care">Open PC Care</button>
             </div>
           </div>
+
+          <section class="health-score-panel" aria-label="Your PC Health Score">
+            <div class="health-score-ring" id="home-health-score-ring"
+                 role="progressbar" aria-label="PC Health Score"
+                 aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div class="health-score-ring-inner">
+                <span class="health-score-number" id="home-health-score">?</span>
+                <span class="health-score-out-of">out of 100</span>
+              </div>
+            </div>
+            <div class="health-score-copy">
+              <span class="eyebrow">Your PC Health Score</span>
+              <h3 id="home-health-score-status">Awaiting checkup</h3>
+              <p class="muted" id="home-health-score-description">
+                Run your first checkup to see how your computer is doing.
+              </p>
+            </div>
+          </section>
+
           <div id="scan-progress-wrap" class="progress-wrap hidden" aria-live="polite">
             <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="scan-progressbar">
               <div class="progress-fill" id="scan-progress-fill"></div>
