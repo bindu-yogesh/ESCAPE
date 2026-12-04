@@ -1,10 +1,13 @@
+**Demo link**
+https://revive-udaya-demo.onrender.com
+
+
 # Revive — Explainable Computer Health Intelligence & Safe Optimization
 
 Revive is an Open Innovation **Computer Health Intelligence and Performance Optimization Platform** for constrained and everyday PCs. Using deterministic telemetry measurement, statistical baselines, rule-based diagnostics, and strictly safeguarded reversible optimization, Revive explains *why* a machine slows down, forecasts short-term pressure, reconstructs incidents, simulates interventions, and verifies measured before/after improvement — **without external services or AI dependencies**.
 
 ## Architecture
 ```text
-
 
 +-----------------------------------------------------------------------------+
 |  web/ (Oatstone Light & Dark Design System · Horizontal 4-Group Navigation) |
