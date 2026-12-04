@@ -4,6 +4,8 @@ Revive is an Open Innovation **Computer Health Intelligence and Performance Opti
 
 ## Architecture
 ```text
+
+
 +-----------------------------------------------------------------------------+
 |  web/ (Oatstone Light & Dark Design System · Horizontal 4-Group Navigation) |
 |  MONITOR:   Scan · Digital Twin · Predictive Doctor · Fleet Intelligence    |
