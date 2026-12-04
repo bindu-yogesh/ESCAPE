@@ -106,3 +106,5 @@ Use the controlled workload scripts in `lab/` instead of real applications durin
 - `docs/REVIVE_OPEN_INNOVATION_IMPLEMENTATION_REPORT.md` — Complete 15-feature architecture, safety verification, test outputs, and Oatstone UI report.
 - `docs/REVIVE_P0_API_REFERENCE.md` — Full HTTP contract across all v1, P0, and Open Innovation endpoints.
 - `docs/REVIVE_P0_TEST_RESULTS.md` — Automated pytest (`52 passed`) and live HTTP verification logs.
+
+> Revive makes PC performance easier to understand, monitor, and improve, with transparency and user control at its core.
