@@ -1,4 +1,4 @@
-"""API contract tests for all new P0 endpoints in routes/."""
+"""API contract tests for retained P0/Smart Pulse endpoints in routes/."""
 
 from __future__ import annotations
 
@@ -6,11 +6,11 @@ from fastapi.testclient import TestClient
 
 from app import app
 from core.simulate import SIM_STATE
-from schemas import AdvisorReport, Diagnosis, HealthPassport, SelfHealPolicy, TwinProfile, WhatIfReport
+from schemas import HealthPassport, PCCareOverview, SelfHealPolicy, SimpleInsightsReport, SmartPulseStatus, TwinProfile
 
 
 def test_p0_routes_contracts_in_simulate_mode(tmp_path, monkeypatch) -> None:
-    """All P0 endpoints validate cleanly against Pydantic contracts."""
+    """All retained endpoints validate cleanly and removed Advisor/What-If/Detective routes return 404."""
     monkeypatch.setenv("REVIVE_SIMULATE", "1")
     monkeypatch.setenv("REVIVE_DATA_DIR", str(tmp_path))
     SIM_STATE.scan("memory_bound")
@@ -18,21 +18,27 @@ def test_p0_routes_contracts_in_simulate_mode(tmp_path, monkeypatch) -> None:
 
     r_twin = client.get("/twin/profile")
     assert r_twin.status_code == 200
-    TwinProfile(**r_twin.json())
+    tw = TwinProfile(**r_twin.json())
+    assert tw.sampler_interval_s == 5.0
 
-    r_diag = client.get("/diagnosis?scenario=memory_bound")
-    assert r_diag.status_code == 200
-    Diagnosis(**r_diag.json())
+    # Removed standalone features must be gone (404)
+    for removed in ("/advisor", "/incidents/detective", "/diagnosis", "/fleet", "/predict"):
+        assert client.get(removed).status_code == 404, f"{removed} should be removed"
+    assert client.post("/whatif", json={"actions": []}).status_code in (404, 405)
+    assert client.post("/twin/sampler?interval_s=15").status_code in (404, 405)
 
-    r_adv = client.get("/advisor?scenario=memory_bound")
-    assert r_adv.status_code == 200
-    AdvisorReport(**r_adv.json())
+    # Smart Pulse & PC Care contracts
+    r_pulse = client.get("/pulse/status?scenario=memory_bound")
+    assert r_pulse.status_code == 200
+    SmartPulseStatus(**r_pulse.json())
 
-    r_wi = client.post("/whatif?scenario=memory_bound", json={"actions": [{"type": "suspend", "target": "5312"}]})
-    assert r_wi.status_code == 200
-    wi = WhatIfReport(**r_wi.json())
-    assert wi.estimated is True
-    assert wi.projected_score >= wi.current_score
+    r_care = client.get("/care?scenario=memory_bound")
+    assert r_care.status_code == 200
+    PCCareOverview(**r_care.json())
+
+    r_ins = client.get("/insights/simple?scenario=memory_bound")
+    assert r_ins.status_code == 200
+    SimpleInsightsReport(**r_ins.json())
 
     r_pol = client.get("/heal/policy")
     assert r_pol.status_code == 200
@@ -46,7 +52,6 @@ def test_p0_routes_contracts_in_simulate_mode(tmp_path, monkeypatch) -> None:
     assert r_html.status_code == 200
     assert "Revive Computer Health Passport" in r_html.text
 
-    # Simulated Twin sample + incidents + context mode
     r_sample = client.post("/twin/sample")
     assert r_sample.status_code == 200
     r_inc = client.get("/incidents")
@@ -57,12 +62,10 @@ def test_p0_routes_contracts_in_simulate_mode(tmp_path, monkeypatch) -> None:
     assert r_ctx.status_code == 200
     assert r_ctx.json()["active_mode"] == "study"
 
-    # Self-healing remains disabled by default; enabling executes bounded safe action
     r_heal_off = client.post("/heal/run")
     assert r_heal_off.status_code == 200
     assert r_heal_off.json()["executed"] == []
 
-    # Simulated Experiment Lab safe start/status/stop/history cycle
     r_exp = client.post("/lab/start", json={"preset": "memory_pressure", "duration_s": 15})
     assert r_exp.status_code == 200
     assert r_exp.json()["state"] == "running"

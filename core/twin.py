@@ -326,22 +326,32 @@ def get_twin_profile(device_id: str | None = None, sampler_interval_s: float = 8
     )
 
 
+FIXED_SAMPLER_INTERVAL_S = 5.0
+
+
 class TwinSampler:
-    """Configurable background lightweight telemetry sampler."""
+    """Fixed 5-second background lightweight telemetry sampler."""
 
     def __init__(self, interval_s: float | None = None) -> None:
-        raw = interval_s if interval_s is not None else float(os.environ.get("REVIVE_TWIN_INTERVAL_S", "8.0"))
-        self.interval_s = max(5.0, min(60.0, raw))
+        # Enforce the exact 5-second monitoring interval regardless of external arguments.
+        self.interval_s = FIXED_SAMPLER_INTERVAL_S
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self.paused = False
 
     @property
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
-    def set_interval(self, interval_s: float) -> float:
-        self.interval_s = max(5.0, min(60.0, float(interval_s)))
+    def set_interval(self, _interval_s: float) -> float:
+        self.interval_s = FIXED_SAMPLER_INTERVAL_S
         return self.interval_s
+
+    def pause(self) -> None:
+        self.paused = True
+
+    def resume(self) -> None:
+        self.paused = False
 
     def start(self) -> None:
         if self.running:
@@ -360,8 +370,19 @@ class TwinSampler:
             self._thread = None
 
     def _loop(self) -> None:
-        while not self._stop.wait(self.interval_s):
+        from core.pulse import PULSE_MONITOR
+
+        while not self._stop.wait(FIXED_SAMPLER_INTERVAL_S):
+            if self.paused:
+                continue
             try:
-                ingest_lightweight_sample()
+                sample, baseline, _drift = ingest_lightweight_sample()
+                hist = storage.list_samples(sample.device_id, limit=60)
+                PULSE_MONITOR.evaluate(
+                    samples=hist,
+                    baseline=baseline,
+                    monitoring_running=not self.paused,
+                    simulated=False,
+                )
             except Exception:
                 continue

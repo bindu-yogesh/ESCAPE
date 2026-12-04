@@ -356,3 +356,154 @@ def get_foreground_app_name() -> str | None:
     except Exception:
         pass
     return None
+
+
+def list_process_windows(pid: int) -> list[dict[str, Any]]:
+    """Enumerate visible top-level windows belonging to the specified PID."""
+    windows: list[dict[str, Any]] = []
+    try:
+        user32 = ctypes.windll.user32
+        WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def _enum_cb(hwnd: int, _lparam: int) -> bool:
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            win_pid = ctypes.c_ulong(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(win_pid))
+            if int(win_pid.value) != pid:
+                return True
+            # Require either a window title or non-zero unowned top-level area
+            length = user32.GetWindowTextLengthW(hwnd)
+            title = ""
+            if length > 0:
+                buf = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buf, length + 1)
+                title = buf.value
+            rect = wintypes.RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(rect))
+            width = rect.right - rect.left
+            height = rect.bottom - rect.top
+            if title or (width > 20 and height > 20):
+                windows.append({"hwnd": int(hwnd), "title": title or "(Untitled window)"})
+            return True
+
+        cb = WNDENUMPROC(_enum_cb)
+        user32.EnumWindows(cb, 0)
+    except Exception:
+        return []
+    return windows
+
+
+def request_graceful_close(
+    pid: int,
+    timeout_s: float = 6.0,
+    expected_ctime: float | None = None,
+    expected_name: str | None = None,
+) -> dict[str, Any]:
+    """Post WM_CLOSE to visible top-level windows and wait cleanly for process exit."""
+    import time
+
+    WM_CLOSE = 0x0010
+    windows = list_process_windows(pid)
+    if not windows:
+        return {
+            "status": "no_window",
+            "exited": False,
+            "windows_closed": 0,
+            "message": f"Process PID {pid} has no visible closable window; Revive will not terminate background processes silently.",
+        }
+
+    # Verify process identity right before sending WM_CLOSE
+    try:
+        proc = psutil.Process(pid)
+        cur_ctime = float(proc.create_time())
+        cur_name = proc.name()
+        if expected_ctime is not None and abs(cur_ctime - expected_ctime) > 1.0:
+            return {
+                "status": "failed",
+                "exited": False,
+                "windows_closed": 0,
+                "message": f"Refused: PID {pid} was recycled by another process ({cur_name}).",
+            }
+        if expected_name and cur_name.lower() != expected_name.lower():
+            return {
+                "status": "failed",
+                "exited": False,
+                "windows_closed": 0,
+                "message": f"Refused: PID {pid} identity changed to {cur_name}.",
+            }
+    except psutil.NoSuchProcess:
+        return {
+            "status": "exited",
+            "exited": True,
+            "windows_closed": 0,
+            "message": f"Process PID {pid} has already exited.",
+        }
+    except (psutil.AccessDenied, psutil.ZombieProcess) as exc:
+        return {
+            "status": "failed",
+            "exited": False,
+            "windows_closed": 0,
+            "message": f"Cannot verify PID {pid} before close: {exc}",
+        }
+
+    user32 = ctypes.windll.user32
+    posted = 0
+    for w in windows:
+        try:
+            if user32.PostMessageW(wintypes.HWND(w["hwnd"]), WM_CLOSE, 0, 0):
+                posted += 1
+        except Exception:
+            continue
+
+    if posted == 0:
+        return {
+            "status": "failed",
+            "exited": False,
+            "windows_closed": 0,
+            "message": f"Could not deliver close request to windows of PID {pid}.",
+        }
+
+    deadline = time.monotonic() + max(0.5, min(8.0, float(timeout_s)))
+    while time.monotonic() < deadline:
+        try:
+            p_check = psutil.Process(pid)
+            if not p_check.is_running() or p_check.status() == psutil.STATUS_ZOMBIE:
+                return {
+                    "status": "exited",
+                    "exited": True,
+                    "windows_closed": posted,
+                    "message": f"Closed window(s) gracefully and verified PID {pid} exited.",
+                }
+            if expected_ctime is not None and abs(float(p_check.create_time()) - expected_ctime) > 1.0:
+                return {
+                    "status": "exited",
+                    "exited": True,
+                    "windows_closed": posted,
+                    "message": f"Original PID {pid} exited cleanly.",
+                }
+        except psutil.NoSuchProcess:
+            return {
+                "status": "exited",
+                "exited": True,
+                "windows_closed": posted,
+                "message": f"Closed window(s) gracefully and verified PID {pid} exited.",
+            }
+        except (psutil.AccessDenied, OSError):
+            break
+        time.sleep(0.2)
+
+    remaining = list_process_windows(pid)
+    if not remaining:
+        return {
+            "status": "window_closed_background_running",
+            "exited": False,
+            "windows_closed": posted,
+            "message": f"Visible window closed, but {cur_name} (PID {pid}) continues running in the background.",
+        }
+    return {
+        "status": "still_open",
+        "exited": False,
+        "windows_closed": 0,
+        "message": f"{cur_name} (PID {pid}) window remained open (unsaved work prompt or slow shutdown).",
+    }

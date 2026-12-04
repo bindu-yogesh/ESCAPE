@@ -13,9 +13,9 @@ from core.verify import compare as _compare_snapshots
 from schemas import (
     ActionRecord,
     ActionRequest,
-    AdvisorReport,
     Analysis,
     Baseline,
+    ContextSuggestionSet,
     CpuInfo,
     Experiment,
     ExperimentRequest,
@@ -24,6 +24,7 @@ from schemas import (
     MetricSample,
     ProcessInfo,
     RamInfo,
+    RecoveryRecord,
     SelfHealPolicy,
     SelfHealRunResult,
     Snapshot,
@@ -195,9 +196,10 @@ class SimulateState:
         self.sim_incidents: list[Incident] = []
         self.sim_diagnoses: list[dict[str, Any]] = []
         self.sim_verifications: list[dict[str, Any]] = []
+        self.sim_recoveries: list[RecoveryRecord] = []
         self.sim_context_mode: str = "auto"
         self.sim_sampler_running: bool = False
-        self.sim_sampler_interval_s: float = 8.0
+        self.sim_sampler_interval_s: float = 5.0
         self.sim_policy: SelfHealPolicy = SelfHealPolicy()
         self.sim_experiment: Experiment | None = None
         self.sim_exp_history: list[Experiment] = []
@@ -319,6 +321,16 @@ class SimulateState:
         """Generate a human-friendly dry-run preview in simulate mode."""
         if self.current is None:
             self.scan(self.scenario)
+        if req.type == "close_application":
+            return {
+                "type": req.type,
+                "target": req.target,
+                "can_apply": False,
+                "summary": "Close Application is unavailable in simulated mode (live OS window closure is disabled so Revive never pretends an application exited).",
+                "reason": "Simulated mode",
+                "risk": "high",
+                "reversible": False,
+            }
         if req.type == "disable_startup":
             item = self._find_startup(req.target)
             if item is None:
@@ -353,6 +365,22 @@ class SimulateState:
         aid = f"a{self.counter}"
         ts = int(time.time())
 
+        if req.type == "close_application":
+            rec = ActionRecord(
+                id=aid,
+                ts=ts,
+                type=req.type,
+                target=req.target,
+                before={},
+                after={"outcome": "rejected_simulate", "exited": False, "reversible": False},
+                status="failed",
+                message="Close Application is rejected in simulated mode because no real application windows exist.",
+                source=source,  # type: ignore[arg-type]
+                batch_id=batch_id,
+            )
+            self.actions.append(rec)
+            return rec
+
         # Check duplicate active action
         if any(a.status == "applied" and a.type == req.type and a.target == req.target for a in self.actions):
             rec = ActionRecord(id=aid, ts=ts, type=req.type, target=req.target, before={}, after={}, status="failed", message="Action already applied to this target.", source=source, batch_id=batch_id)  # type: ignore[arg-type]
@@ -365,6 +393,16 @@ class SimulateState:
             self.actions.append(rec)
             return rec
 
+        if req.type == "close_application":
+            return {
+                "type": req.type,
+                "target": req.target,
+                "can_apply": False,
+                "summary": "Close Application is unavailable in simulated mode (live OS window closure is disabled so Revive never pretends an application exited).",
+                "reason": "Simulated mode",
+                "risk": "high",
+                "reversible": False,
+            }
         if req.type == "disable_startup":
             item = self._find_startup(req.target)
             assert item is not None
@@ -523,14 +561,14 @@ class SimulateState:
         self.sim_verifications = self.sim_verifications[:15]
         return report
 
-    def run_self_heal(self, advisor_report: AdvisorReport) -> SelfHealRunResult:
-        """Execute a simulated bounded self-healing cycle reusing shared policy checks."""
+    def run_self_heal(self, suggestion_set: ContextSuggestionSet) -> SelfHealRunResult:
+        """Execute a simulated bounded Automatic Care cycle reusing shared safety checks."""
         if self.current is None:
             self.scan(self.scenario)
         assert self.current is not None
         return self_heal_mod.run_policy_cycle(
             self.current,
-            advisor_report,
+            suggestion_set,
             policy=self.sim_policy,
             preview_fn=self.preview_action,
             apply_fn=self.apply_action,

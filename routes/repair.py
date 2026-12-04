@@ -1,4 +1,4 @@
-"""API routes for Features 3 (Advisor), 4 (What-If), 5 (Self-Heal), and 6 (Regression Rollback)."""
+"""API routes for PC Care settings, Automatic Care, and verification rollback."""
 
 from __future__ import annotations
 
@@ -8,18 +8,15 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
-from core import context as ctx_mod, root_cause, runtime, self_heal, storage, verify as verifier, whatif
+from core import context as ctx_mod, root_cause, runtime, self_heal, storage, verify as verifier
 from core.simulate import SIM_STATE
 from schemas import (
-    AdvisorReport,
     SelfHealPolicy,
     SelfHealRunResult,
     SystemContext,
-    WhatIfReport,
-    WhatIfRequest,
 )
 
-router = APIRouter(tags=["advisor-and-repair"])
+router = APIRouter(tags=["pc-care-and-repair"])
 
 
 class ContextModeUpdate(BaseModel):
@@ -53,27 +50,9 @@ def set_context_mode(body: ContextModeUpdate) -> SystemContext:
     return ctx_mod.detect_context(snap, active_mode=body.mode)
 
 
-@router.get("/advisor", response_model=AdvisorReport)
-def get_advisor(scenario: str | None = Query(None)) -> AdvisorReport:
-    """Return context-aware ranked recommendations for the latest scan."""
-    snap, an = runtime.get_active_snapshot_and_analysis(scenario=scenario)
-    sim = runtime.is_simulate_mode()
-    baseline = SIM_STATE.sim_baseline if sim else storage.load_baseline()
-    diag = root_cause.build_diagnosis(snap, an, baseline=baseline)
-    ctx = ctx_mod.detect_context(snap, active_mode=SIM_STATE.sim_context_mode if sim else None)
-    return ctx_mod.advise(snap, an, diagnosis=diag, baseline=baseline, context=ctx)
-
-
-@router.post("/whatif", response_model=WhatIfReport)
-def simulate_whatif(req: WhatIfRequest, scenario: str | None = Query(None)) -> WhatIfReport:
-    """Evaluate hypothetical interventions against the active Snapshot without modifying OS state."""
-    snap, _an = runtime.get_active_snapshot_and_analysis(scenario=scenario)
-    return whatif.simulate_whatif(snap, req.actions)
-
-
 @router.get("/heal/policy", response_model=SelfHealPolicy)
 def get_heal_policy() -> SelfHealPolicy:
-    """Return current opt-in self-healing policy."""
+    """Return current Automatic Care settings."""
     if runtime.is_simulate_mode():
         return SIM_STATE.sim_policy
     return self_heal.get_policy()
@@ -81,7 +60,7 @@ def get_heal_policy() -> SelfHealPolicy:
 
 @router.post("/heal/policy", response_model=SelfHealPolicy)
 def set_heal_policy(policy: SelfHealPolicy) -> SelfHealPolicy:
-    """Update opt-in self-healing and auto-rollback policy."""
+    """Update Automatic Care permissions."""
     if runtime.is_simulate_mode():
         SIM_STATE.sim_policy = policy
         return SIM_STATE.sim_policy
@@ -90,16 +69,16 @@ def set_heal_policy(policy: SelfHealPolicy) -> SelfHealPolicy:
 
 @router.post("/heal/run", response_model=SelfHealRunResult)
 async def run_self_heal(scenario: str | None = Query(None)) -> SelfHealRunResult:
-    """Execute one bounded self-healing cycle if explicitly enabled in policy."""
+    """Check for automatic fixes under active safety permissions and limits."""
     snap, an = runtime.get_active_snapshot_and_analysis(scenario=scenario)
     sim = runtime.is_simulate_mode()
     baseline = SIM_STATE.sim_baseline if sim else storage.load_baseline()
     diag = root_cause.build_diagnosis(snap, an, baseline=baseline)
     ctx = ctx_mod.detect_context(snap, active_mode=SIM_STATE.sim_context_mode if sim else None)
-    adv = ctx_mod.advise(snap, an, diagnosis=diag, baseline=baseline, context=ctx)
+    sugs = ctx_mod.evaluate_safe_fixes(snap, an, diagnosis=diag, baseline=baseline, context=ctx)
     if sim:
-        return SIM_STATE.run_self_heal(adv)
-    return await run_in_threadpool(self_heal.run_policy_cycle, snap, adv)
+        return SIM_STATE.run_self_heal(sugs)
+    return await run_in_threadpool(self_heal.run_policy_cycle, snap, sugs)
 
 
 @router.post("/verify/rollback")

@@ -31,7 +31,7 @@ from core import (
     verify as verifier,
 )
 from core.simulate import SIM_STATE
-from routes import insights as insights_routes, platform as platform_routes, repair as repair_routes, twin as twin_routes
+from routes import insights as insights_routes, platform as platform_routes, pulse as pulse_routes, repair as repair_routes, twin as twin_routes
 from schemas import (
     ActionPreview,
     ActionRecord,
@@ -109,6 +109,7 @@ app.include_router(twin_routes.router)
 app.include_router(repair_routes.router)
 app.include_router(platform_routes.router)
 app.include_router(insights_routes.router)
+app.include_router(pulse_routes.router)
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -211,6 +212,18 @@ async def apply_action(req: ActionRequest) -> ActionRecord:
         return SIM_STATE.apply_action(req)
 
     rec = await run_in_threadpool(actions.apply, req)
+    if rec.type == "close_application":
+        # Refresh live process snapshot from the OS so exited processes vanish and running ones stay visible
+        try:
+            fresh = await run_in_threadpool(collector.collect, 1.0, 1.0)
+            fresh.context = ctx_mod.detect_context(fresh)
+            with runtime.STATE_LOCK:
+                if runtime.REAL_CURRENT is not None:
+                    runtime.REAL_CURRENT = fresh
+        except Exception:
+            pass
+        return rec
+
     if rec.status == "applied":
         with runtime.STATE_LOCK:
             if runtime.REAL_CURRENT is not None:

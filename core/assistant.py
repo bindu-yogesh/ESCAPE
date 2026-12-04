@@ -6,11 +6,11 @@ import re
 
 from core.score import paging_activity
 from schemas import (
-    AdvisorReport,
     Analysis,
     AssistantResponse,
-    DetectiveReport,
+    ContextSuggestionSet,
     Diagnosis,
+    Incident,
     PredictReport,
     Snapshot,
     TwinProfile,
@@ -66,9 +66,9 @@ def answer_question(
     analysis: Analysis | None = None,
     twin: TwinProfile | None = None,
     diagnosis: Diagnosis | None = None,
-    advisor: AdvisorReport | None = None,
+    suggestion_set: ContextSuggestionSet | None = None,
     predict: PredictReport | None = None,
-    detective: DetectiveReport | None = None,
+    incidents: list[Incident] | None = None,
     simulated: bool = False,
 ) -> AssistantResponse:
     """Resolve a user question strictly from local deterministic templates and active data."""
@@ -167,22 +167,16 @@ def answer_question(
         )
 
     if intent == "last_incident":
-        if detective and detective.incidents:
-            inc = detective.incidents[0]
-            c = inc.comparison
-            evidence_refs.extend([f"incident.id={inc.incident_id}", f"trigger={inc.trigger}", f"confidence={inc.confidence}"])
-            if inc.missing_data:
-                unavailable.extend(inc.missing_data)
+        if incidents:
+            inc = incidents[0]
+            evidence_refs.extend([f"incident.id={inc.id}", f"trigger={inc.trigger}"])
             ans = (
-                f"Most recent incident ({inc.severity}, trigger '{inc.trigger}'): {inc.summary} "
-                f"Top correlated contributor: {inc.culprit or 'unattributed'}. "
-                f"Comparison (Before -> During -> After RAM%): {c.ram_before_pct if c.ram_before_pct is not None else '?'}% -> "
-                f"{c.ram_during_pct if c.ram_during_pct is not None else '?'}% -> "
-                f"{c.ram_after_pct if c.ram_after_pct is not None else 'pending'}%."
+                f"Most recent slowdown event ({inc.severity}): {inc.summary} "
+                f"Main application involved: {inc.culprit or 'unattributed'}."
             )
         else:
-            unavailable.append("No abnormal slowdown incidents have been recorded yet.")
-            ans = "No incidents are currently recorded in your telemetry history. Run a scan or monitor over time to populate Incident Detective."
+            unavailable.append("No abnormal slowdown events have been recorded yet.")
+            ans = "No unusual slowdown events are currently recorded in your history."
         return AssistantResponse(
             intent=intent,
             question=question,
@@ -275,7 +269,7 @@ def answer_question(
             answer=(
                 f"Detected {len(snap.startup)} startup entries ({len(non_prot)} optional, {prot_cnt} system-protected). "
                 f"Optional candidates include: {names}. "
-                "You can preview impact in Advisor & What-If (estimated ~2s boot time saving per entry) or disable them reversibly in Fix & Self-Heal."
+                "You can review and disable optional startup apps in PC Care or Applications anytime."
             ),
             evidence_refs=evidence_refs,
             follow_ups=["What should I check first?", "Which process consumes the most RAM?", "Is my computer healthy?"],
@@ -283,12 +277,12 @@ def answer_question(
         )
 
     if intent == "check_first":
-        if advisor and advisor.recommendations:
-            safe = [r for r in advisor.recommendations if not r.blocked_by_context][:3]
+        if suggestion_set and suggestion_set.recommendations:
+            safe = [r for r in suggestion_set.recommendations if not r.blocked_by_context][:3]
             if safe:
-                lines = [f"#{i + 1}: {r.suggested_action} on {r.label} ({r.risk} risk — {r.expected_benefit})" for i, r in enumerate(safe)]
+                lines = [f"#{i + 1}: {r.label} ({r.reason})" for i, r in enumerate(safe)]
                 evidence_refs = [f"rec.{r.id}={r.suggested_action}:{r.target}" for r in safe]
-                ans = "Recommended next steps (preview in What-If first; nothing runs automatically): " + " | ".join(lines)
+                ans = "Recommended next steps to review in PC Care (nothing runs without approval): " + " | ".join(lines)
             else:
                 ans = "Candidate fixes exist, but active context guards (such as Meeting Guard or foreground protection) currently hold them back safely."
         else:

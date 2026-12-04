@@ -1,4 +1,4 @@
-"""Feature 3: Context-Aware Performance Advisor."""
+"""Internal context detection (battery, foreground window, meeting guard) and safe suggestion builder."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ import psutil
 from core import storage
 from core.whitelist import is_startup_protected
 from schemas import (
-    AdvisorReport,
     Analysis,
     Baseline,
+    ContextSuggestionSet,
     Diagnosis,
     Recommendation,
     Snapshot,
@@ -63,22 +63,22 @@ def detect_context(snap: Snapshot | None = None, active_mode: str | None = None)
     )
 
 
-def advise(
+def evaluate_safe_fixes(
     snap: Snapshot,
     analysis: Analysis,
     diagnosis: Diagnosis | None = None,
     baseline: Baseline | None = None,
     context: SystemContext | None = None,
-) -> AdvisorReport:
-    """Produce ranked, evidence-based, context-aware performance recommendations."""
+) -> ContextSuggestionSet:
+    """Produce ranked, context-checked safe fix candidates (strictly internal; never recommends pause from RAM alone)."""
     ctx = context or detect_context(snap)
     abnormal_ram = baseline is not None and baseline.ready and snap.ram.used_pct > baseline.ram_used_p95 + 2.0
 
     if analysis.score >= 80 and not abnormal_ram:
-        return AdvisorReport(
+        return ContextSuggestionSet(
             ts=snap.ts,
             no_action_needed=True,
-            headline=f"System is healthy ({analysis.score}/100) — no intervention necessary.",
+            headline="Your PC is currently running well — no fixes are needed right now.",
             context=ctx,
             recommendations=[],
         )
@@ -104,38 +104,42 @@ def advise(
             if proc is None or proc.protected:
                 continue
 
+            # Rule: Never recommend pausing an application solely because it uses high memory;
+            # pause only when truly inactive AND not in foreground/call.
+            if cause.suggested_action == "suspend" and not proc.idle:
+                continue
+
             if ctx.foreground_app and proc.name.lower() == ctx.foreground_app.lower():
                 blocked_by_ctx = True
-                ctx_note = f"Blocked: {proc.name} is your active foreground window."
+                ctx_note = f"{proc.name} is currently active in front of you, so Revive will not interrupt it."
 
             is_call_app = any(tok in proc.name.lower() for tok in MEETING_APP_TOKENS)
             if ctx.in_meeting and is_call_app and cause.suggested_action == "suspend":
                 blocked_by_ctx = True
-                ctx_note = f"Protected by Meeting Guard: {proc.name} may be part of an active call."
+                ctx_note = f"{proc.name} appears to be part of an active call or meeting."
 
             if ctx.on_battery or ctx.active_mode == "battery_saver":
                 utility += 0.08
                 if not ctx_note:
-                    ctx_note = "Prioritized because laptop is on battery power."
+                    ctx_note = "Prioritized because your laptop is running on battery."
 
             if baseline and baseline.ready:
-                relevance = (
-                    f"RAM is {snap.ram.used_pct}% vs personal baseline p50 {baseline.ram_used_p50}% "
-                    f"(p95 {baseline.ram_used_p95}%)."
-                )
+                relevance = "Your computer has been working harder or holding less free memory than usual."
             else:
-                relevance = f"Contributes directly to current {analysis.bottleneck} diagnosis (score {analysis.score}/100)."
+                relevance = "This background app is contributing to your computer's current workload."
 
             if cause.suggested_action == "suspend":
-                expected = f"May free ~{int(round(proc.rss_mb * 0.5))}–{int(round(proc.rss_mb * 0.8))} MB working set (estimated)."
+                expected = "Temporarily pausing may quiet background processor activity. It will not necessarily free memory."
                 risk = "medium"
                 conf = 0.82 if proc.idle else 0.55
-                rev = "Fully reversible (Process.resume via Undo or shutdown cleanup)."
+                rev = "Revive can resume the app whenever needed if it is still open."
+                clean_reason = f"An eligible {proc.name} background process appears inactive while still occupying system resources."
             else:
-                expected = f"Yields CPU scheduling slices from {proc.name} ({proc.cpu_pct:.1f}% CPU) to foreground apps."
+                expected = f"Lets foreground apps run smoothly while {proc.name} finishes in the background."
                 risk = "low"
                 conf = 0.88
-                rev = "Fully reversible (restores exact original priority value)."
+                rev = "Revive can restore its normal priority afterward."
+                clean_reason = f"{proc.name} is currently taking sustained processor attention."
 
             if blocked_by_ctx:
                 utility = max(0.0, utility - 0.5)
@@ -147,7 +151,7 @@ def advise(
                     target=cause.id,
                     label=cause.label,
                     suggested_action=cause.suggested_action,
-                    reason=cause.reason,
+                    reason=clean_reason,
                     relevance=relevance,
                     expected_benefit=expected,
                     risk=risk,  # type: ignore[arg-type]
@@ -163,7 +167,7 @@ def advise(
             item = startup_by_id.get(cause.id)
             if item is None or item.protected or is_startup_protected(item.name):
                 continue
-            relevance = f"Auto-launches at login ({item.source}); {len(snap.startup)} total startup entries detected."
+            relevance = "Launches automatically when you sign in to Windows."
             recs.append(
                 Recommendation(
                     id=f"rec-{idx + 1}",
@@ -171,29 +175,33 @@ def advise(
                     target=cause.id,
                     label=cause.label,
                     suggested_action="disable_startup",
-                    reason=cause.reason,
+                    reason=f"{item.name} starts automatically every time Windows boots.",
                     relevance=relevance,
-                    expected_benefit="Estimated ~2s faster sign-in and lower background RAM after reboot.",
+                    expected_benefit="Helps future sign-ins stay lighter by starting only when you open it.",
                     risk="low",
                     confidence=0.85,
-                    reversibility="Fully reversible (restores exact registry value or .desktop entry).",
+                    reversibility="Revive can turn auto-start back on whenever you want.",
                     utility_score=round(min(1.0, utility), 3),
                     blocked_by_context=False,
-                    context_note="Safe non-critical startup item.",
+                    context_note="Safe optional startup item.",
                 )
             )
 
     recs.sort(key=lambda r: (0 if not r.blocked_by_context else 1, -r.utility_score))
+    active_count = len([r for r in recs if not r.blocked_by_context])
     headline = (
-        f"Found {len([r for r in recs if not r.blocked_by_context])} safe, context-checked recommendation(s) "
-        f"for {analysis.bottleneck}."
-        if recs
-        else "No safe actionable targets found under current context."
+        f"Found {active_count} safe suggestion(s) worth reviewing."
+        if active_count > 0
+        else "No new fixes are recommended right now."
     )
-    return AdvisorReport(
+    return ContextSuggestionSet(
         ts=snap.ts,
-        no_action_needed=len([r for r in recs if not r.blocked_by_context]) == 0,
+        no_action_needed=active_count == 0,
         headline=headline,
         context=ctx,
         recommendations=recs,
     )
+
+
+# Backwards-compatible internal alias for existing callers
+advise = evaluate_safe_fixes

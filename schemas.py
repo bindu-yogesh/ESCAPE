@@ -126,7 +126,7 @@ class Analysis(BaseModel):
 class ActionRequest(BaseModel):
     """User-confirmed remediation request."""
 
-    type: Literal["disable_startup", "lower_priority", "suspend"]
+    type: Literal["disable_startup", "lower_priority", "suspend", "close_application"]
     target: str
 
 
@@ -363,46 +363,14 @@ class Recommendation(BaseModel):
     context_note: str | None = None
 
 
-class AdvisorReport(BaseModel):
-    """Context-aware recommendations ordered by usefulness and safety."""
+class ContextSuggestionSet(BaseModel):
+    """Internal context-checked candidate actions ordered by usefulness and safety."""
 
     ts: int
     no_action_needed: bool
     headline: str
     context: SystemContext
     recommendations: list[Recommendation] = Field(default_factory=list)
-
-
-class WhatIfAssumption(BaseModel):
-    """Transparent assumption behind a simulated What-If estimate."""
-
-    target: str
-    action_type: str
-    assumption: str
-    uncertainty: str
-
-
-class WhatIfRequest(BaseModel):
-    """List of hypothetical interventions to evaluate on live telemetry."""
-
-    actions: list[ActionRequest] = Field(default_factory=list)
-
-
-class WhatIfReport(BaseModel):
-    """Projected What-If score and deltas clearly marked as estimated."""
-
-    current_score: int
-    projected_score: int
-    score_range_low: int
-    score_range_high: int
-    projected_bottleneck: str
-    estimated_avail_mb_delta: int
-    estimated_cpu_pct_delta: float
-    estimated_startup_delta: int
-    assumptions: list[WhatIfAssumption] = Field(default_factory=list)
-    blocked_targets: list[str] = Field(default_factory=list)
-    estimated: bool = True
-    disclaimer: str
 
 
 class SelfHealPolicy(BaseModel):
@@ -489,6 +457,7 @@ class MetricForecast(BaseModel):
     unit: str
     current_val: float | None = None
     slope_per_min: float | None = None
+    r_squared: float | None = None
     trend: Literal["rising", "falling", "steady", "insufficient_data", "unavailable"] = "insufficient_data"
     confidence: float = 0.0
     sample_count: int = 0
@@ -509,71 +478,189 @@ class PredictReport(BaseModel):
     sufficient_data: bool
     pressure_rising: bool = False
     overall_confidence: float = 0.0
+    condition_headline: str = "Collecting performance history"
+    summary_sentence: str = ""
+    why_it_matters: str = ""
+    recommended_next_action: str = ""
     methodology: str
     forecasts: list[MetricForecast] = Field(default_factory=list)
     missing_metrics: list[str] = Field(default_factory=list)
     simulated: bool = False
 
 
-# --- Feature 11: Incident Detective ---
-class TimelineEvent(BaseModel):
-    """Chronological event recorded before, during, or after an incident."""
+# --- Smart Pulse: Background Companion, Warnings & Tray/Widget ---
+class SmartPulseAlert(BaseModel):
+    """Active sustained performance warning surfaced to the user in plain language."""
 
-    ts: int
-    phase: Literal["before", "during", "after"]
-    kind: Literal["metric", "incident", "action", "diagnosis"]
-    title: str
-    detail: str
-    relation_type: Literal["measured_fact", "correlated", "structural_link"] = "measured_fact"
-
-
-class BeforeDuringAfter(BaseModel):
-    """Explicit numerical metrics across incident phases."""
-
-    ram_before_pct: float | None = None
-    ram_during_pct: float | None = None
-    ram_after_pct: float | None = None
-    cpu_before_pct: float | None = None
-    cpu_during_pct: float | None = None
-    cpu_after_pct: float | None = None
-    paging_before: float | None = None
-    paging_during: float | None = None
-    paging_after: float | None = None
-    disk_before_mb_s: float | None = None
-    disk_during_mb_s: float | None = None
-    disk_after_mb_s: float | None = None
-    score_before: int | None = None
-    score_during: int | None = None
-    score_after: int | None = None
+    id: str
+    kind: Literal["sustained_slowdown", "memory_pressure", "cpu_pressure", "startup_heavy", "predictive_warning"]
+    headline: str
+    message: str
+    why_it_matters: str
+    contributing_apps: list[str] = Field(default_factory=list)
+    recommended_step: str
+    suggested_fix_summary: str = ""
+    possible_interruption: str = ""
+    created_ts: int
+    snoozed_until_ts: int | None = None
+    snoozed: bool = False
+    dismissed: bool = False
 
 
-class ReconstructedIncident(BaseModel):
-    """Full forensic timeline and evidence summary for one incident."""
-
-    incident_id: str
-    ts_start: int
-    ts_end: int | None = None
-    severity: Literal["info", "warning", "critical"]
-    trigger: str
-    culprit: str = ""
-    summary: str
-    confidence: float = 0.5
-    evidence_summary: list[str] = Field(default_factory=list)
-    contributing_processes: list[str] = Field(default_factory=list)
-    comparison: BeforeDuringAfter = Field(default_factory=BeforeDuringAfter)
-    timeline: list[TimelineEvent] = Field(default_factory=list)
-    missing_data: list[str] = Field(default_factory=list)
-    correlation_disclaimer: str = "Co-occurring spikes and matching startup names are correlations; direct resource consumption comes from measured per-process counters."
-
-
-class DetectiveReport(BaseModel):
-    """Incident Detective report across chronological incidents."""
+class SmartPulseStatus(BaseModel):
+    """Unified Smart Pulse companion state powering desktop tray, widget, notifications, and web UI."""
 
     generated_ts: int
-    device_id: str
-    total_incidents: int
-    incidents: list[ReconstructedIncident] = Field(default_factory=list)
-    empty_reason: str | None = None
+    monitoring_active: bool = True
+    paused: bool = False
+    interval_s: float = 5.0
+    learning_state: Literal["learning", "monitoring", "unusual", "healthy"] = "learning"
+    learning_label: str = "Learning your computer"
+    status_tone: Literal["ok", "warn", "danger", "learning", "paused"] = "learning"
+    headline: str
+    summary: str
+    sample_count: int = 0
+    sufficient_history: bool = False
+    active_alert: SmartPulseAlert | None = None
+    predictive_warning: str | None = None
+    predictive_why: str | None = None
+    predictive_next_step: str | None = None
+    predictive_uncertain: bool = False
+    widget_visible: bool = True
+    tray_active: bool = False
+    simulated: bool = False
+
+
+# --- PC Care: Simplified Fixes, Running Apps, Changes Made, Safety ---
+class AppProcessDetail(BaseModel):
+    """Single running process surfaced cleanly for optional user review."""
+
+    pid: int
+    name: str
+    memory_mb: float
+    memory_label: str
+    cpu_activity: Literal["Low", "Moderate", "High"]
+    idle: bool
+    protected: bool
+    protected_reason: str = ""
+    can_close: bool = False
+    can_pause: bool = False
+    can_lower_priority: bool = False
+    notes: str = ""
+
+
+class GroupedAppSummary(BaseModel):
+    """Application-level grouping without double-counting memory."""
+
+    app_key: str
+    display_name: str
+    process_count: int
+    combined_memory_mb: float
+    combined_memory_label: str
+    cpu_activity: Literal["Low", "Moderate", "High"]
+    grouping_note: str
+    protected: bool
+    protected_reason: str = ""
+    status_summary: str
+    processes: list[AppProcessDetail] = Field(default_factory=list)
+
+
+class PCCareSuggestion(BaseModel):
+    """Plain-language fix recommendation card without technical clutter or fabricated score gains."""
+
+    suggestion_id: str
+    app_name: str
+    title: str
+    what_we_noticed: str
+    recommended_fix: str
+    why_this_may_help: str
+    before_you_continue: str
+    what_will_happen: str
+    interruption_items: list[str] = Field(default_factory=list)
+    reversible: bool = True
+    reversibility_note: str
+    action_type: Literal["suspend", "lower_priority", "disable_startup"]
+    target: str
+    risk: Literal["low", "medium", "high"] = "low"
+
+
+class PCCareChangeItem(BaseModel):
+    """Verified action history item checked against live Windows/OS state before offering restore."""
+
+    id: str
+    ts: int
+    app_name: str
+    title: str
+    description: str
+    source_label: str
+    status: Literal["applied", "failed", "undone", "no_longer_reversible", "unverified"]
+    status_label: str
+    status_note: str = ""
+    action_type: str
+    target: str
+    restore_label: str | None = None
+    can_restore: bool = False
+    restore_unavailable_reason: str | None = None
+
+
+class PCCareAutomaticStatus(BaseModel):
+    """Plain-language summary of Automatic Care rules and permissions."""
+
+    enabled: bool = False
+    auto_restore_on_regression: bool = False
+    allow_pause_inactive: bool = True
+    allow_lower_priority: bool = True
+    status_headline: str
+    status_description: str
+    permissions: list[dict[str, Any]] = Field(default_factory=list)
+    safety_promises: list[str] = Field(default_factory=list)
+
+
+class PCCareOverview(BaseModel):
+    """Complete five-section PC Care state for non-technical Windows users."""
+
+    generated_ts: int
+    headline: str
+    summary: str
+    tone: Literal["ok", "warn", "danger"] = "ok"
+    automatic_care: PCCareAutomaticStatus
+    suggestions: list[PCCareSuggestion] = Field(default_factory=list)
+    all_clear_title: str = "No fixes needed right now"
+    all_clear_message: str = (
+        "Your computer is not currently showing any issues that require a recommended action. "
+        "This does not mean every background application should be closed or paused."
+    )
+    apps: list[GroupedAppSummary] = Field(default_factory=list)
+    startup_apps: list[StartupItem] = Field(default_factory=list)
+    changes_made: list[PCCareChangeItem] = Field(default_factory=list)
+    verification_status: str = ""
+    simulated: bool = False
+
+
+class PerformanceInsightItem(BaseModel):
+    """Plain-language historical insight grounded directly in stored observations."""
+
+    title: str
+    summary: str
+    tone: Literal["ok", "warn", "info"] = "info"
+    evidence_basis: str
+
+
+class SimpleInsightsReport(BaseModel):
+    """Plain-language answer to 'How has my computer been performing?' plus Usual Performance state."""
+
+    generated_ts: int
+    headline: str
+    summary: str
+    learning_state: Literal["learning", "monitoring", "unusual", "healthy"]
+    learning_label: str
+    learning_description: str
+    sample_count: int
+    usual_comparison: list[dict[str, str]] = Field(default_factory=list)
+    insights: list[PerformanceInsightItem] = Field(default_factory=list)
+    trend_labels: list[str] = Field(default_factory=list)
+    memory_series: list[float] = Field(default_factory=list)
+    processor_series: list[float] = Field(default_factory=list)
     simulated: bool = False
 
 
@@ -598,41 +685,85 @@ class AssistantResponse(BaseModel):
     deterministic_note: str = "Deterministic local intent & template assistant using active system telemetry; zero external calls or command execution."
 
 
-# --- Feature 13: Fleet Intelligence ---
-class FleetDevice(BaseModel):
-    """Simulated multi-device profile for fleet comparison demos."""
+# --- Feature 13 (Flagship): Performance Recovery Engine ---
+class RecoveryFinding(BaseModel):
+    """Explainable baseline deviation or recurring performance issue investigation."""
 
-    device_id: str
-    hostname: str
-    role: str
-    os_name: str
-    ram_total_mb: int
-    ram_used_pct: float
-    cpu_pct: float
-    disk_io_mb_s: float
-    paging_per_s: float
-    score: int
-    bottleneck: Literal["memory-bound", "cpu-bound", "startup-bloat", "io-bound", "healthy"]
-    status: Literal["healthy", "watch", "critical"]
-    top_process: str
-    startup_count: int
-    score_history: list[int] = Field(default_factory=list)
-    alert: str | None = None
-    simulated: bool = True
+    id: str
+    title: str
+    classification: Literal["normal", "temporary_spike", "sustained_degradation", "repeated_incidents"]
+    started_ts: int | None = None
+    what_happened: str
+    metrics_changed: list[str] = Field(default_factory=list)
+    contributing_apps: list[str] = Field(default_factory=list)
+    measured_facts: list[str] = Field(default_factory=list)
+    possible_correlations: list[str] = Field(default_factory=list)
+    uncertainties: list[str] = Field(default_factory=list)
+    confidence: float = 0.5
 
 
-class FleetReport(BaseModel):
-    """Simulated local fleet overview, ranking, alerts, and trend summary."""
+class RecoveryRecommendation(BaseModel):
+    """Evidence-backed safe recovery candidate without synthetic score projections."""
+
+    rec_id: str
+    action_type: Literal["suspend", "lower_priority", "disable_startup"]
+    target: str
+    title: str
+    explanation: str
+    safety_assessment: str
+    risk: Literal["low", "medium", "high"] = "low"
+    reversible: bool = True
+    blocked_by_context: bool = False
+    context_note: str | None = None
+    possible_interruption: str = ""
+
+
+class RecoveryRecord(BaseModel):
+    """Audited end-to-end recovery execution and verified real/simulated outcome."""
+
+    id: str
+    ts: int
+    incident_detected: str
+    cause_investigated: str
+    recommendation_presented: str
+    action_type: str
+    target: str
+    action_status: str
+    verification_outcome: str
+    regressed: bool = False
+    score_before: int | None = None
+    score_after: int | None = None
+    delta_score: int | None = None
+    observed_changes: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+    simulated: bool = False
+
+
+class RecoveryApproveRequest(BaseModel):
+    """Explicit user approval to execute and verify one recovery recommendation."""
+
+    action_type: Literal["suspend", "lower_priority", "disable_startup"]
+    target: str
+    incident_summary: str = "Sustained baseline deviation"
+    cause_summary: str = ""
+    recommendation_title: str = ""
+
+
+class RecoveryEngineReport(BaseModel):
+    """Unified Performance Recovery Engine state, investigations, What-If recommendations, and history."""
 
     generated_ts: int
-    total_devices: int
-    filtered_count: int
-    health_distribution: dict[str, int] = Field(default_factory=dict)
-    avg_score: float = 0.0
-    fleet_alerts: list[str] = Field(default_factory=list)
-    devices: list[FleetDevice] = Field(default_factory=list)
-    simulated: bool = True
-    disclaimer: str = "All fleet profiles below are locally simulated examples for comparison testing; no remote computers are polled."
+    device_id: str
+    baseline_ready: bool
+    baseline_status: str
+    sample_count: int
+    degradation_status: Literal["normal", "temporary_spike", "sustained_degradation", "repeated_incidents"] = "normal"
+    condition_summary: str
+    findings: list[RecoveryFinding] = Field(default_factory=list)
+    recommendations: list[RecoveryRecommendation] = Field(default_factory=list)
+    recurring_patterns: list[str] = Field(default_factory=list)
+    history: list[RecoveryRecord] = Field(default_factory=list)
+    simulated: bool = False
 
 
 # --- Feature 14: Contextual Learning ---

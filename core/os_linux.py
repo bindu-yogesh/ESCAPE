@@ -199,3 +199,23 @@ def sample_lightweight_paging() -> tuple[float, float, float | None, str]:
 def get_foreground_app_name() -> str | None:
     """Return None on Linux (no unified foreground window query)."""
     return None
+
+
+def list_process_windows(pid: int) -> list[dict[str, Any]]:
+    """Graceful GUI window lookup is unsupported on headless/generic Linux hosts."""
+    return []
+
+
+def request_graceful_close(
+    pid: int,
+    timeout_s: float = 6.0,
+    expected_ctime: float | None = None,
+    expected_name: str | None = None,
+) -> dict[str, Any]:
+    """Return explicit unsupported response on Linux (WM_CLOSE requires Windows GUI)."""
+    return {
+        "status": "unsupported",
+        "exited": False,
+        "windows_closed": 0,
+        "message": f"Graceful application closure is not supported on this OS (PID {pid}).",
+    }

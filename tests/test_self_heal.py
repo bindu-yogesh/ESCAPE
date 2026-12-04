@@ -8,7 +8,7 @@ import time
 
 from core import actions, self_heal, storage, whitelist
 from core.analyzer import analyze
-from core.context import advise
+from core.context import evaluate_safe_fixes
 from schemas import ActionRequest, CpuInfo, ProcessInfo, RamInfo, SelfHealPolicy, Snapshot, SwapInfo
 
 
@@ -34,10 +34,10 @@ def test_self_heal_disabled_by_default_and_cooldown(tmp_path, monkeypatch) -> No
             startup=[],
         )
         an = analyze(snap)
-        adv = advise(snap, an)
+        sugs = evaluate_safe_fixes(snap, an)
 
         # Disabled by default -> executes nothing
-        res_off = self_heal.run_policy_cycle(snap, adv, log_path=log, cpu_check_s=0.2)
+        res_off = self_heal.run_policy_cycle(snap, sugs, log_path=log, cpu_check_s=0.2)
         assert res_off.executed == []
 
         # Manually apply then undo -> triggers cooldown
@@ -46,7 +46,7 @@ def test_self_heal_disabled_by_default_and_cooldown(tmp_path, monkeypatch) -> No
         actions.undo(rec.id, log_path=log)
 
         pol_on = SelfHealPolicy(enabled=True, cooldown_minutes=15, ram_trigger_pct=85.0)
-        res_cool = self_heal.run_policy_cycle(snap, adv, policy=pol_on, log_path=log, cpu_check_s=0.2)
+        res_cool = self_heal.run_policy_cycle(snap, sugs, policy=pol_on, log_path=log, cpu_check_s=0.2)
         assert res_cool.executed == []
         assert any("cooldown" in s.lower() for s in res_cool.skipped)
     finally:

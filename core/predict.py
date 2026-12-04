@@ -155,6 +155,7 @@ def _forecast_series(
         unit=unit,
         current_val=round(cur_val, 1),
         slope_per_min=round(slope, 3),
+        r_squared=round(r_sq, 3),
         trend=trend,  # type: ignore[arg-type]
         confidence=conf,
         sample_count=n,
@@ -177,7 +178,7 @@ def build_forecast(
 
     ram_f = _forecast_series(
         metric="ram_used_pct",
-        label="RAM Utilisation",
+        label="Memory usage",
         unit="%",
         samples=ordered,
         extractor=lambda s: s.ram_used_pct,
@@ -187,7 +188,7 @@ def build_forecast(
     )
     cpu_f = _forecast_series(
         metric="cpu_pct",
-        label="CPU Utilisation",
+        label="Processor usage",
         unit="%",
         samples=ordered,
         extractor=lambda s: s.cpu_pct,
@@ -197,7 +198,7 @@ def build_forecast(
     )
     paging_f = _forecast_series(
         metric="paging_per_s",
-        label="Disk Paging Activity",
+        label="Memory-related disk activity",
         unit="/s",
         samples=ordered,
         extractor=_sample_paging_val,
@@ -207,7 +208,7 @@ def build_forecast(
     )
     disk_f = _forecast_series(
         metric="disk_io_mb_s",
-        label="Disk Throughput",
+        label="Disk activity",
         unit=" MB/s",
         samples=ordered,
         extractor=lambda s: (
@@ -229,13 +230,46 @@ def build_forecast(
         for f in active
     )
 
+    sufficient = len(ordered) >= MIN_FORECAST_SAMPLES
+    if not sufficient:
+        cond_head = "Still collecting baseline history"
+        summary_sent = f"Only {len(ordered)} sample(s) recorded so far. At least {MIN_FORECAST_SAMPLES} samples are needed before estimating short-term direction."
+        why_matters = "Without enough historical points, Revive avoids guessing whether recent usage is a brief spike or a growing slowdown."
+        next_act = "Run a system scan or click Sample now on Digital Twin to gather more measurements."
+    elif pressure_rising:
+        rising_labels = [f.label.lower() for f in active if f.trend == "rising"]
+        cond_head = "Your PC may become slower soon"
+        summary_sent = (
+            f"Recent trends show {' and '.join(rising_labels) or 'resource pressure'} climbing toward high usage."
+        )
+        why_matters = "When memory fills up or processor work queues pile up, programs pause while waiting for room and storage spills over."
+        next_act = (
+            "Review applications using the most memory in Performance Recovery or Advisor & What-If."
+            if ram_f.trend == "rising" or (ram_f.current_val or 0) >= 80.0
+            else "Review processor-heavy background workloads in Advisor & What-If."
+        )
+    elif any(f.threshold_warning for f in active):
+        cond_head = "Usage is currently high, though not climbing faster"
+        summary_sent = "Resource load is elevated compared with comfortable headroom, even though recent samples are relatively flat."
+        why_matters = "Sustained high pressure leaves little buffer when you open additional apps or browser tabs."
+        next_act = "Open Performance Recovery to see which applications hold the most resources and test a safe reduction."
+    else:
+        cond_head = "System trends look steady and healthy"
+        summary_sent = "Memory usage, processor load, and memory-related disk activity are stable across your recent history."
+        why_matters = "Steady headroom keeps interactive clicks and window switching responsive without slow storage paging."
+        next_act = "No action needed right now — continue normal work and check back if your PC starts lagging."
+
     return PredictReport(
         generated_ts=int(time.time()),
         device_id=device_id,
         sample_count=len(ordered),
-        sufficient_data=len(ordered) >= MIN_FORECAST_SAMPLES,
+        sufficient_data=sufficient,
         pressure_rising=pressure_rising,
         overall_confidence=avg_conf,
+        condition_headline=cond_head,
+        summary_sentence=summary_sent,
+        why_it_matters=why_matters,
+        recommended_next_action=next_act,
         methodology="Deterministic ordinary least-squares linear trend + 1.5 sigma prediction intervals over Digital Twin samples; long horizons suppressed when history is short.",
         forecasts=forecasts,
         missing_metrics=missing,

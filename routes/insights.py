@@ -1,45 +1,48 @@
-"""API routes for Open Innovation Features 10-15 (Predict, Detective, Assistant, Fleet, Learning, Insights)."""
+"""API routes for Flagship Recovery Engine and Insights (Predict, Detective, Assistant, Learning, Insights)."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.concurrency import run_in_threadpool
 
 from core import (
+    actions as actions_mod,
     assistant as assistant_mod,
     context as ctx_mod,
-    detective as detective_mod,
-    fleet as fleet_mod,
     insights as insights_mod,
     learning as learning_mod,
     predict as predict_mod,
+    recovery as recovery_mod,
     root_cause,
     runtime,
     storage,
     twin as twin_mod,
     undo as undo_log,
+    verify as verifier,
 )
 from core.simulate import SIM_STATE
 from schemas import (
-    AdvisorReport,
+    ActionRequest,
     Analysis,
     AssistantRequest,
     AssistantResponse,
     Baseline,
-    DetectiveReport,
+    ContextSuggestionSet,
     Diagnosis,
     ExplainableInsightsReport,
-    FleetReport,
     LearningCatalog,
     LearningTopic,
     MetricSample,
-    PredictReport,
+    RecoveryApproveRequest,
+    RecoveryEngineReport,
+    RecoveryRecord,
     Snapshot,
     TwinProfile,
 )
 
-router = APIRouter(tags=["open-innovation-insights"])
+router = APIRouter(tags=["recovery-and-insights"])
 
 
 def _gather_context(scenario: str | None = None) -> dict[str, Any]:
@@ -77,11 +80,11 @@ def _gather_context(scenario: str | None = None) -> dict[str, Any]:
         active_mode = None
 
     diag: Diagnosis | None = None
-    advisor: AdvisorReport | None = None
+    sugs: ContextSuggestionSet | None = None
     if snap is not None and an is not None:
         diag = root_cause.build_diagnosis(snap, an, baseline=baseline)
         ctx = ctx_mod.detect_context(snap, active_mode=active_mode)
-        advisor = ctx_mod.advise(snap, an, diagnosis=diag, baseline=baseline, context=ctx)
+        sugs = ctx_mod.evaluate_safe_fixes(snap, an, diagnosis=diag, baseline=baseline, context=ctx)
 
     return {
         "sim": sim,
@@ -95,70 +98,108 @@ def _gather_context(scenario: str | None = None) -> dict[str, Any]:
         "actions": actions,
         "diagnoses": diagnoses,
         "diagnosis": diag,
-        "advisor": advisor,
+        "sugs": sugs,
+        "active_mode": active_mode,
     }
 
 
-@router.get("/predict", response_model=PredictReport)
-def get_predictions() -> PredictReport:
-    """Feature 10: Return statistical 5/15/30-min resource pressure forecasts."""
-    g = _gather_context()
-    return predict_mod.build_forecast(
-        g["samples"],
+@router.get("/recovery", response_model=RecoveryEngineReport)
+def get_recovery_report(scenario: str | None = Query(None)) -> RecoveryEngineReport:
+    """Flagship Feature: Baseline comparison, degradation investigation, What-If recommendations, and recovery history."""
+    g = _gather_context(scenario=scenario)
+    if g["sim"]:
+        history = list(SIM_STATE.sim_recoveries)
+    else:
+        history = [RecoveryRecord(**r) for r in storage.list_recovery_records(g["device_id"], limit=25)]
+    return recovery_mod.build_recovery_report(
         device_id=g["device_id"],
+        samples=g["samples"],
+        baseline=g["baseline"],
+        incidents=g["incidents"],
+        snap=g["snap"],
+        analysis=g["analysis"],
+        history=history,
+        active_mode=g["active_mode"],
         simulated=g["sim"],
     )
 
 
-@router.get("/incidents/detective", response_model=DetectiveReport)
-def get_incident_detective() -> DetectiveReport:
-    """Feature 11: Return chronological before/during/after incident reconstructions."""
-    g = _gather_context()
-    return detective_mod.reconstruct_incidents(
-        g["incidents"],
-        g["samples"],
-        g["actions"],
-        diagnoses=g["diagnoses"],
-        device_id=g["device_id"],
-        simulated=g["sim"],
-    )
+@router.post("/recovery/approve", response_model=RecoveryRecord)
+async def approve_recovery_action(req: RecoveryApproveRequest, scenario: str | None = Query(None)) -> RecoveryRecord:
+    """Apply an explicitly approved safe recovery action, re-measure telemetry, and store the verified outcome."""
+    action_req = ActionRequest(type=req.action_type, target=req.target)
+    if runtime.is_simulate_mode():
+        act_rec = SIM_STATE.apply_action(action_req, source="manual")
+        v_rep = SIM_STATE.verify(scenario=scenario) if act_rec.status == "applied" else None
+        record = recovery_mod.record_verified_recovery(
+            action_type=req.action_type,
+            target=req.target,
+            action_status=act_rec.status,
+            action_message=act_rec.message,
+            incident_summary=req.incident_summary,
+            cause_summary=req.cause_summary,
+            recommendation_title=req.recommendation_title,
+            verify_report=v_rep,
+            simulated=True,
+        )
+        SIM_STATE.sim_recoveries.insert(0, record)
+        SIM_STATE.sim_recoveries = SIM_STATE.sim_recoveries[:25]
+        return record
+
+    if not runtime.SCAN_RUN_LOCK.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Scan or verification already in progress")
+
+    try:
+        with runtime.STATE_LOCK:
+            before_snap = (
+                runtime.REAL_CURRENT.model_copy(deep=True)
+                if runtime.REAL_CURRENT is not None
+                else (runtime.REAL_BASELINE.model_copy(deep=True) if runtime.REAL_BASELINE is not None else None)
+            )
+        if before_snap is None:
+            raise HTTPException(status_code=409, detail="No baseline scan yet; run Scan first before approving recovery.")
+
+        act_rec = await run_in_threadpool(actions_mod.apply, action_req)
+        v_rep = None
+        if act_rec.status == "applied":
+            v_rep, after_snap = await run_in_threadpool(verifier.run_verify_with_after, before_snap, 2.0, 4.0)
+            await run_in_threadpool(twin_mod.ingest_snapshot, after_snap, v_rep.after, "verify")
+            with runtime.STATE_LOCK:
+                runtime.REAL_CURRENT = after_snap
+                runtime.REAL_REPORT = v_rep
+
+        record = recovery_mod.record_verified_recovery(
+            action_type=req.action_type,
+            target=req.target,
+            action_status=act_rec.status,
+            action_message=act_rec.message,
+            incident_summary=req.incident_summary,
+            cause_summary=req.cause_summary,
+            recommendation_title=req.recommendation_title,
+            verify_report=v_rep,
+            simulated=False,
+        )
+        storage.save_recovery_record(record.model_dump())
+        return record
+    finally:
+        runtime.SCAN_RUN_LOCK.release()
 
 
 @router.post("/assistant/ask", response_model=AssistantResponse)
 def ask_assistant(req: AssistantRequest, scenario: str | None = Query(None)) -> AssistantResponse:
-    """Feature 12: Deterministic local System Health Assistant."""
+    """Deterministic local System Health Q&A helper."""
     g = _gather_context(scenario=scenario)
     pred = predict_mod.build_forecast(g["samples"], device_id=g["device_id"], simulated=g["sim"])
-    det = detective_mod.reconstruct_incidents(
-        g["incidents"], g["samples"], g["actions"], diagnoses=g["diagnoses"], device_id=g["device_id"], simulated=g["sim"]
-    )
     return assistant_mod.answer_question(
         req.question,
         snap=g["snap"],
         analysis=g["analysis"],
         twin=g["twin"],
         diagnosis=g["diagnosis"],
-        advisor=g["advisor"],
+        suggestion_set=g["sugs"],
         predict=pred,
-        detective=det,
+        incidents=g["incidents"],
         simulated=g["sim"],
-    )
-
-
-@router.get("/fleet", response_model=FleetReport)
-def get_fleet(
-    bottleneck: str = Query("all"),
-    status: str = Query("all"),
-    sort_by: str = Query("score_asc"),
-) -> FleetReport:
-    """Feature 13: Simulated multi-device Fleet Intelligence overview."""
-    g = _gather_context()
-    return fleet_mod.build_fleet_report(
-        bottleneck=bottleneck,
-        status=status,
-        sort_by=sort_by,
-        active_snap=g["snap"],
-        active_analysis=g["analysis"],
     )
 
 
@@ -167,7 +208,7 @@ def get_learning_catalog(
     q: str = Query("", max_length=120),
     category: str = Query("all"),
 ) -> LearningCatalog:
-    """Feature 14: Searchable Contextual Learning topics linked to active telemetry."""
+    """Searchable Contextual Learning topics linked to active telemetry."""
     g = _gather_context()
     return learning_mod.build_learning_catalog(
         q=q,
@@ -193,21 +234,18 @@ def get_learning_topic_detail(topic_id: str) -> LearningTopic:
     return topic
 
 
-@router.get("/insights", response_model=ExplainableInsightsReport)
+@router.get("/insights/audit", response_model=ExplainableInsightsReport)
 def get_explainable_insights(scenario: str | None = Query(None)) -> ExplainableInsightsReport:
-    """Feature 15: Transparent rule & evidence explanation audit for the latest scan."""
+    """Transparent rule & evidence explanation audit for the latest scan."""
     g = _gather_context(scenario=scenario)
     if g["snap"] is None or g["analysis"] is None:
         raise HTTPException(status_code=409, detail="No scan yet")
-    det = detective_mod.reconstruct_incidents(
-        g["incidents"], g["samples"], g["actions"], diagnoses=g["diagnoses"], device_id=g["device_id"], simulated=g["sim"]
-    )
     return insights_mod.build_explainable_insights(
         g["snap"],
         g["analysis"],
         diagnosis=g["diagnosis"],
-        advisor=g["advisor"],
+        suggestion_set=g["sugs"],
         baseline=g["baseline"],
-        detective=det,
+        incidents=g["incidents"],
         simulated=g["sim"],
     )

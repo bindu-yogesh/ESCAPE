@@ -43,6 +43,7 @@ def test_e2e_real_mode_scan_fix_verify_undo(tmp_path) -> None:
     env = os.environ.copy()
     env.pop("REVIVE_SIMULATE", None)
     env["REVIVE_NO_BROWSER"] = "1"
+    env["REVIVE_DISABLE_TRAY"] = "1"
     env["REVIVE_PORT"] = str(port)
     env["REVIVE_DATA_DIR"] = str(tmp_path)
     env["REVIVE_STARTUP_PREFIX"] = prefix

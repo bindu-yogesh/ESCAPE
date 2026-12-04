@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ import platform
 import sqlite3
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -44,15 +46,19 @@ def get_device_id() -> str:
     return hashlib.sha256(raw.encode("utf-8", errors="ignore")).hexdigest()[:12]
 
 
-def _connect() -> sqlite3.Connection:
+@contextlib.contextmanager
+def _connect() -> Iterator[sqlite3.Connection]:
     db_path = get_db_path()
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path), timeout=10.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL;")
-    conn.execute("PRAGMA synchronous=NORMAL;")
-    _ensure_schema(conn)
-    return conn
+    try:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        _ensure_schema(conn)
+        yield conn
+    finally:
+        conn.close()
 
 
 def _ensure_schema(conn: sqlite3.Connection) -> None:
@@ -144,6 +150,17 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
             state TEXT NOT NULL,
             payload_json TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS recoveries (
+            id TEXT PRIMARY KEY,
+            ts INTEGER NOT NULL,
+            device_id TEXT NOT NULL,
+            action_type TEXT NOT NULL,
+            target TEXT NOT NULL,
+            verification_outcome TEXT NOT NULL,
+            payload_json TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_recoveries_device_ts ON recoveries(device_id, ts DESC);
 
         CREATE TABLE IF NOT EXISTS kv_settings (
             key TEXT PRIMARY KEY,
@@ -474,3 +491,47 @@ def save_self_heal_policy(policy: SelfHealPolicy) -> SelfHealPolicy:
     """Persist SelfHealPolicy to SQLite."""
     set_setting("self_heal_policy", policy.model_dump())
     return policy
+
+
+def save_recovery_record(rec_dict: dict[str, Any], device_id: str | None = None) -> None:
+    """Persist a verified Performance Recovery record into SQLite."""
+    did = device_id or get_device_id()
+    with _DB_LOCK:
+        with _connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO recoveries (id, ts, device_id, action_type, target, verification_outcome, payload_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    verification_outcome = excluded.verification_outcome,
+                    payload_json = excluded.payload_json
+                """,
+                (
+                    str(rec_dict["id"]),
+                    int(rec_dict["ts"]),
+                    did,
+                    str(rec_dict["action_type"]),
+                    str(rec_dict["target"]),
+                    str(rec_dict["verification_outcome"]),
+                    json.dumps(rec_dict),
+                ),
+            )
+            conn.commit()
+
+
+def list_recovery_records(device_id: str | None = None, limit: int = 25) -> list[dict[str, Any]]:
+    """Return persisted recovery activity records newest-first."""
+    did = device_id or get_device_id()
+    with _DB_LOCK:
+        with _connect() as conn:
+            rows = conn.execute(
+                "SELECT payload_json FROM recoveries WHERE device_id = ? ORDER BY ts DESC, rowid DESC LIMIT ?",
+                (did, limit),
+            ).fetchall()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        try:
+            out.append(json.loads(r["payload_json"]))
+        except json.JSONDecodeError:
+            continue
+    return out

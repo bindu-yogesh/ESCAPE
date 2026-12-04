@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from core.score import THRESHOLDS, paging_activity
 from schemas import (
-    AdvisorReport,
     Analysis,
     Baseline,
-    DetectiveReport,
+    ContextSuggestionSet,
     Diagnosis,
     EvidenceBucket,
     ExplainableInsightsReport,
+    Incident,
     RecommendationReasoning,
     Snapshot,
 )
@@ -21,9 +21,9 @@ def build_explainable_insights(
     analysis: Analysis,
     *,
     diagnosis: Diagnosis | None = None,
-    advisor: AdvisorReport | None = None,
+    suggestion_set: ContextSuggestionSet | None = None,
     baseline: Baseline | None = None,
-    detective: DetectiveReport | None = None,
+    incidents: list[Incident] | None = None,
     simulated: bool = False,
 ) -> ExplainableInsightsReport:
     """Build deterministic evidence audit explaining why Revive produced a diagnosis and ranking."""
@@ -69,9 +69,9 @@ def build_explainable_insights(
 
     estimated: list[str] = []
     if non_prot_startup > 0:
-        estimated.append("Startup removal benefit is estimated at ~2s faster sign-in per item (not directly benchmarked at reboot).")
-    if advisor and advisor.recommendations:
-        for r in advisor.recommendations[:3]:
+        estimated.append("Optional startup apps may slow down sign-in times until disabled.")
+    if suggestion_set and suggestion_set.recommendations:
+        for r in suggestion_set.recommendations[:3]:
             if r.suggested_action == "suspend":
                 estimated.append(f"{r.label}: {r.expected_benefit}")
 
@@ -109,14 +109,14 @@ def build_explainable_insights(
         what_changes.append("Collecting unavailable telemetry counters (or >=5 Twin baseline samples) would raise diagnostic confidence.")
 
     rec_reasoning: list[RecommendationReasoning] = []
-    if advisor:
-        for idx, rec in enumerate(advisor.recommendations):
+    if suggestion_set:
+        for idx, rec in enumerate(suggestion_set.recommendations):
             rules_hit = [rec.relevance]
             if rec.context_note:
                 rules_hit.append(rec.context_note)
             why = (
-                f"Ranked #{idx + 1} with utility {rec.utility_score:.2f} "
-                + ("(demoted because active context guard protects it)." if rec.blocked_by_context else f"({rec.risk} risk, {int(rec.confidence * 100)}% confidence).")
+                f"Priority #{idx + 1} "
+                + ("(held back to protect your active app or call)." if rec.blocked_by_context else f"({rec.risk} risk).")
             )
             rec_reasoning.append(
                 RecommendationReasoning(
@@ -140,7 +140,7 @@ def build_explainable_insights(
     conf = round(max(0.30, min(0.95, base_conf)), 2)
     quality = "high" if (len(unavailable) == 0 and conf >= 0.78) else ("moderate" if conf >= 0.55 else "limited")
 
-    related_inc = [inc.incident_id for inc in (detective.incidents[:3] if detective else [])]
+    related_inc = [inc.id for inc in (incidents[:3] if incidents else [])]
 
     return ExplainableInsightsReport(
         ts=snap.ts,

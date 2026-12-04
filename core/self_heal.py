@@ -11,7 +11,7 @@ from core import actions as actions_mod, storage, undo as undo_log
 from schemas import (
     ActionRecord,
     ActionRequest,
-    AdvisorReport,
+    ContextSuggestionSet,
     SelfHealPolicy,
     SelfHealRunResult,
     Snapshot,
@@ -50,7 +50,7 @@ def is_in_cooldown(
 
 def run_policy_cycle(
     snap: Snapshot,
-    advisor_report: AdvisorReport,
+    suggestion_set: ContextSuggestionSet,
     policy: SelfHealPolicy | None = None,
     log_path: Path | None = None,
     cpu_check_s: float = 2.0,
@@ -58,12 +58,12 @@ def run_policy_cycle(
     apply_fn: Callable[..., ActionRecord] | None = None,
     history_records: list[ActionRecord] | None = None,
 ) -> SelfHealRunResult:
-    """Execute one bounded self-healing cycle ONLY if explicitly enabled by policy."""
+    """Execute one bounded automatic care cycle ONLY if explicitly enabled."""
     pol = policy or get_policy()
     if not pol.enabled:
         return SelfHealRunResult(
             executed=[],
-            skipped=["Self-healing policy is disabled (manual approval required)."],
+            skipped=["Automatic Care is turned off. You can still review and approve fixes manually."],
             policy=pol,
         )
 
@@ -71,7 +71,7 @@ def run_policy_cycle(
     if not pressure_met:
         return SelfHealRunResult(
             executed=[],
-            skipped=[f"Trigger thresholds not met (RAM {snap.ram.used_pct}% < {pol.ram_trigger_pct}%, CPU {snap.cpu.avg_pct}% < {pol.cpu_trigger_pct}%)."],
+            skipped=["Your computer is not showing high enough sustained load to need an automatic change."],
             policy=pol,
         )
 
@@ -79,25 +79,31 @@ def run_policy_cycle(
     skipped: list[str] = []
     batch_id = f"heal-{int(time.time())}"
 
-    for rec_item in advisor_report.recommendations:
+    for rec_item in suggestion_set.recommendations:
         if len(executed) >= 2:
-            skipped.append(f"{rec_item.label}: capped at 2 automated actions per cycle.")
+            skipped.append(f"{rec_item.label}: You've reached the automatic change limit.")
             continue
         if rec_item.blocked_by_context:
-            skipped.append(f"{rec_item.label}: {rec_item.context_note or 'blocked by context'}")
+            note_low = (rec_item.context_note or "").lower()
+            if "call" in note_low or "meeting" in note_low:
+                skipped.append(f"{rec_item.label}: A meeting appears to be in progress.")
+            else:
+                skipped.append(f"{rec_item.label}: {rec_item.context_note or 'Active app left untouched.'}")
             continue
         if rec_item.suggested_action == "suspend" and not pol.allow_suspend_idle:
-            skipped.append(f"{rec_item.label}: suspend disabled by policy.")
+            skipped.append(f"{rec_item.label}: Pausing inactive apps is turned off.")
             continue
         if rec_item.suggested_action == "lower_priority" and not pol.allow_lower_priority:
-            skipped.append(f"{rec_item.label}: lower_priority disabled by policy.")
+            skipped.append(f"{rec_item.label}: Reducing background priority is turned off.")
             continue
         if rec_item.suggested_action == "disable_startup":
-            # Startup disable is persistent across reboots -> always require manual approval
-            skipped.append(f"{rec_item.label}: startup edits always require explicit manual confirmation.")
+            skipped.append(f"{rec_item.label}: This action needs your approval.")
+            continue
+        if rec_item.suggested_action == "close_application":
+            skipped.append(f"{rec_item.label}: This action needs your approval.")
             continue
         if is_in_cooldown(rec_item.suggested_action, rec_item.target, pol.cooldown_minutes, log_path=log_path, records=history_records):
-            skipped.append(f"{rec_item.label}: in {pol.cooldown_minutes}m cooldown after recent undo.")
+            skipped.append(f"{rec_item.label}: Waiting in cooldown before trying this app again after a recent change.")
             continue
 
         req = ActionRequest(type=rec_item.suggested_action, target=rec_item.target)  # type: ignore[arg-type]

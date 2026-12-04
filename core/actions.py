@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import platform
 import time
 from pathlib import Path
@@ -132,7 +133,18 @@ def preview(req: ActionRequest, log_path: Path | None = None) -> dict[str, Any]:
             reversible=True,
         ).model_dump()
 
-    if req.type in ("lower_priority", "suspend"):
+    if req.type in ("lower_priority", "suspend", "close_application"):
+        if req.type == "close_application" and os.environ.get("REVIVE_SIMULATE", "0") == "1":
+            return ActionPreview(
+                type=req.type,
+                target=req.target,
+                can_apply=False,
+                summary="Close Application is unavailable in simulated mode (live OS window closure is disabled so Revive never pretends an application exited).",
+                reason="Simulated mode",
+                risk="high",
+                reversible=False,
+            ).model_dump()
+
         try:
             pid = _parse_pid(req.target)
         except ValueError as exc:
@@ -162,6 +174,7 @@ def preview(req: ActionRequest, log_path: Path | None = None) -> dict[str, Any]:
             proc = psutil.Process(pid)
             name = _display_name_for_proc(proc)
             rss_mb = proc.memory_info().rss / (1024 * 1024)
+            cpu_pct = proc.cpu_percent(interval=None)
         except (psutil.NoSuchProcess, psutil.AccessDenied) as exc:
             return ActionPreview(
                 type=req.type,
@@ -170,6 +183,31 @@ def preview(req: ActionRequest, log_path: Path | None = None) -> dict[str, Any]:
                 summary=str(exc),
                 reason="Unavailable",
                 risk="low",
+                reversible=False,
+            ).model_dump()
+
+        if req.type == "close_application":
+            windows = _os_mod.list_process_windows(pid)
+            if not windows:
+                return ActionPreview(
+                    type=req.type,
+                    target=req.target,
+                    can_apply=False,
+                    summary=f"Graceful Close Application is unavailable for {name} (PID {pid}): no visible top-level window found (Revive never kills background processes silently).",
+                    reason="No visible window",
+                    risk="high",
+                    reversible=False,
+                ).model_dump()
+            return ActionPreview(
+                type=req.type,
+                target=req.target,
+                can_apply=True,
+                summary=(
+                    f"Close Application: {name} (PID {pid} · Memory {rss_mb:.0f} MB · CPU {cpu_pct:.1f}%) will be asked politely to close its visible window(s). "
+                    "Warning: any unsaved work inside this application may be lost. This action is irreversible."
+                ),
+                reason="Irreversible graceful close",
+                risk="high",
                 reversible=False,
             ).model_dump()
 
@@ -261,7 +299,19 @@ def apply(
             rec = rec.model_copy(update={"status": "failed", "message": f"Failed to disable startup item: {exc}"})
         return undo_log.save(rec, log_path=log_path)
 
-    if req.type in ("lower_priority", "suspend"):
+    if req.type in ("lower_priority", "suspend", "close_application"):
+        if req.type == "close_application" and os.environ.get("REVIVE_SIMULATE", "0") == "1":
+            rec = _tag(
+                undo_log.new_record(
+                    req.type,
+                    req.target,
+                    status="failed",
+                    message="Close Application is rejected in simulated mode because real applications are not closed in simulation.",
+                    log_path=log_path,
+                )
+            )
+            return undo_log.save(rec, log_path=log_path)
+
         try:
             pid = _parse_pid(req.target)
         except ValueError as exc:
@@ -277,6 +327,47 @@ def apply(
             proc = psutil.Process(pid)
             identity = _capture_identity(proc)
             name = str(identity["name"])
+            if req.type == "close_application":
+                before = {**identity, "reversible": False}
+                rec = _tag(
+                    undo_log.new_record(
+                        req.type,
+                        req.target,
+                        before=before,
+                        after={},
+                        status="previewed",
+                        message=f"Requesting graceful window close for {name} (PID {pid}).",
+                        log_path=log_path,
+                    )
+                )
+                undo_log.save(rec, log_path=log_path)
+
+                id_ok, id_msg = _verify_identity(proc, identity["pid_create_time"], identity["proc_name"])
+                if not id_ok:
+                    rec = rec.model_copy(update={"status": "failed", "message": id_msg})
+                    return undo_log.save(rec, log_path=log_path)
+
+                res = _os_mod.request_graceful_close(
+                    pid,
+                    timeout_s=6.0,
+                    expected_ctime=identity["pid_create_time"],
+                    expected_name=identity["proc_name"],
+                )
+                exited = bool(res.get("exited", False))
+                rec = rec.model_copy(
+                    update={
+                        "after": {
+                            "outcome": res.get("status", "failed"),
+                            "exited": exited,
+                            "windows_closed": int(res.get("windows_closed", 0)),
+                            "reversible": False,
+                        },
+                        "status": "applied" if exited else "failed",
+                        "message": str(res.get("message", "Graceful close did not complete.")),
+                    }
+                )
+                return undo_log.save(rec, log_path=log_path)
+
             if req.type == "lower_priority":
                 old_nice = int(proc.nice())
                 before = {**identity, "nice": old_nice}
@@ -393,6 +484,13 @@ def undo(action_id: str, log_path: Path | None = None) -> ActionRecord:
         )
 
     try:
+        if rec.type == "close_application":
+            return rec.model_copy(
+                update={
+                    "status": "failed",
+                    "message": "Cannot undo 'close_application': closing an application is irreversible.",
+                }
+            )
         if rec.type == "disable_startup":
             after = _os_mod.restore_startup_entry(rec.before)
             msg = f"Restored startup item {rec.before.get('name', rec.target)}."
@@ -416,6 +514,100 @@ def undo(action_id: str, log_path: Path | None = None) -> ActionRecord:
 
     updated = undo_log.mark_undone(action_id, message=msg, after=after, log_path=log_path)
     return updated if updated is not None else rec
+
+
+def verify_action_target_state(rec: ActionRecord) -> dict[str, Any]:
+    """Check real OS state before offering restore so stale records never masquerade as active changes."""
+    if rec.status != "applied":
+        return {
+            "can_restore": False,
+            "state": rec.status,
+            "reason": None,
+        }
+    if rec.type == "close_application":
+        return {
+            "can_restore": False,
+            "state": "no_longer_reversible",
+            "reason": "Closing an application cannot be undone.",
+        }
+    if rec.type == "disable_startup":
+        try:
+            _os_mod.read_startup_entry(rec.target)
+            # If the startup entry is active in the live registry/autostart folder again, it was already restored.
+            return {
+                "can_restore": False,
+                "state": "no_longer_reversible",
+                "reason": "This startup setting already appears to be enabled again.",
+            }
+        except Exception:
+            # Verify backup payload exists so restoration can succeed
+            if rec.before.get("kind") == "registry":
+                if rec.before.get("value") is not None and rec.before.get("name"):
+                    return {"can_restore": True, "state": "applied", "reason": None}
+            elif rec.before.get("disabled_path") and Path(str(rec.before["disabled_path"])).exists():
+                return {"can_restore": True, "state": "applied", "reason": None}
+            return {
+                "can_restore": False,
+                "state": "unverified",
+                "reason": "Current startup backup state could not be verified safely.",
+            }
+
+    if rec.type in ("lower_priority", "suspend"):
+        try:
+            pid = int(rec.before["pid"])
+            proc = psutil.Process(pid)
+            cur_name = proc.name()
+        except psutil.NoSuchProcess:
+            return {
+                "can_restore": False,
+                "state": "no_longer_reversible",
+                "reason": "This application is no longer open, so nothing needs restoring.",
+            }
+        except (KeyError, TypeError, ValueError):
+            return {
+                "can_restore": False,
+                "state": "unverified",
+                "reason": "Current application details could not be verified.",
+            }
+        except (psutil.AccessDenied, psutil.ZombieProcess):
+            return {
+                "can_restore": False,
+                "state": "unverified",
+                "reason": "Current state could not be verified because Windows restricted access.",
+            }
+
+        if "pid_create_time" in rec.before:
+            ok, _msg = _verify_identity(
+                proc,
+                float(rec.before["pid_create_time"]),
+                str(rec.before.get("proc_name", "")),
+            )
+            if not ok:
+                return {
+                    "can_restore": False,
+                    "state": "no_longer_reversible",
+                    "reason": "We could not safely confirm that this is the same application, so restoration is unavailable.",
+                }
+
+        if rec.type == "lower_priority":
+            try:
+                cur_nice = int(proc.nice())
+                applied_nice = rec.after.get("nice") if isinstance(rec.after, dict) else None
+                if applied_nice is not None and cur_nice != int(applied_nice):
+                    return {
+                        "can_restore": False,
+                        "state": "no_longer_reversible",
+                        "reason": "The application's priority has already changed back or was modified elsewhere.",
+                    }
+            except Exception:
+                return {
+                    "can_restore": False,
+                    "state": "unverified",
+                    "reason": "Current state could not be verified.",
+                }
+        return {"can_restore": True, "state": "applied", "reason": None}
+
+    return {"can_restore": False, "state": "unverified", "reason": "Current state could not be verified."}
 
 
 def resume_all(log_path: Path | None = None) -> list[ActionRecord]:
