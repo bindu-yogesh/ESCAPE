@@ -52,12 +52,16 @@ def test_hog_allocates_and_reset_stops_it() -> None:
 
 
 def test_fake_startup_add_list_remove() -> None:
-    """fake_startup adds, lists, and removes only ReviveDemo entries."""
-    remove_entries()
-    created = add_entries(3)
-    assert len(created) == 3
-    listed = list_entries()
-    assert len(listed) == 3
-    removed = remove_entries()
-    assert len(removed) == 3
-    assert list_entries() == []
+    """fake_startup adds, lists, and removes only its isolated ReviveDemo prefix entries."""
+    pfx = "ReviveDemoLabTest_"
+    remove_entries(prefix=pfx)
+    try:
+        created = add_entries(3, prefix=pfx)
+        assert len(created) == 3
+        listed = list_entries(prefix=pfx)
+        assert len(listed) == 3
+        removed = remove_entries(prefix=pfx)
+        assert len(removed) == 3
+        assert list_entries(prefix=pfx) == []
+    finally:
+        remove_entries(prefix=pfx)

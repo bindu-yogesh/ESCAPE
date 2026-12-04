@@ -30,11 +30,16 @@ def resolve_display_name(raw_name: str, cmdline: list[str] | None) -> str:
     return raw_name
 
 
-def _call_paging_stats(prev_state: Any, dt: float, mem_samples: dict[int, Any]) -> tuple[Any, float, float, float]:
+def _call_paging(prev_state: Any, dt: float, mem_samples: dict[int, Any]) -> tuple[Any, float, float, float, float | None, str | None]:
+    """Use extended get_paging_details unless get_paging_stats was monkeypatched in tests."""
+    stats_mod = getattr(_os_mod.get_paging_stats, "__module__", "")
+    if stats_mod == _os_mod.__name__ and hasattr(_os_mod, "get_paging_details"):
+        return _os_mod.get_paging_details(prev_state, dt, mem_samples=mem_samples)
     try:
-        return _os_mod.get_paging_stats(prev_state, dt, mem_samples=mem_samples)
+        st, sin_s, sout_s, flt_s = _os_mod.get_paging_stats(prev_state, dt, mem_samples=mem_samples)
     except TypeError:
-        return _os_mod.get_paging_stats(prev_state, dt)
+        st, sin_s, sout_s, flt_s = _os_mod.get_paging_stats(prev_state, dt)
+    return st, sin_s, sout_s, flt_s, None, None
 
 
 def collect(
@@ -42,7 +47,7 @@ def collect(
     interval_s: float = 1.0,
     progress_cb: Callable[[float], None] | None = None,
 ) -> Snapshot:
-    """Sample RAM, swap/pagefile, page faults, CPU, processes, and startup items."""
+    """Sample RAM, swap/pagefile, hard/soft faults, disk I/O, CPU, processes, and startup items."""
     duration_s = max(0.5, float(duration_s))
     interval_s = max(0.2, min(float(interval_s), duration_s))
 
@@ -50,12 +55,17 @@ def collect(
     proc_cpu_samples: dict[int, list[float]] = {}
     proc_rss: dict[int, float] = {}
     proc_names: dict[int, tuple[str, str]] = {}
+    proc_identity: dict[int, tuple[int | None, float | None]] = {}
 
     start_t = time.monotonic()
     deadline = start_t + duration_s
 
-    # Prime CPU counters and initial paging counters in a single process pass
     psutil.cpu_percent(interval=None)
+    try:
+        prev_disk = psutil.disk_io_counters()
+    except Exception:
+        prev_disk = None
+
     prime_mem: dict[int, Any] = {}
     for proc in psutil.process_iter(["pid", "name"]):
         try:
@@ -76,7 +86,7 @@ def collect(
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
             continue
 
-    paging_state, _, _, _ = _call_paging_stats(None, 0.0, prime_mem)
+    paging_state, _, _, _, _, _ = _call_paging(None, 0.0, prime_mem)
     prev_t = time.monotonic()
 
     ram_pct_samples: list[float] = []
@@ -85,7 +95,11 @@ def collect(
     sin_samples: list[float] = []
     sout_samples: list[float] = []
     fault_samples: list[float] = []
+    hard_fault_samples: list[float] = []
+    paging_sources: list[str] = []
     cpu_samples: list[float] = []
+    disk_read_samples: list[float] = []
+    disk_write_samples: list[float] = []
 
     steps = max(1, int(round(duration_s / interval_s)))
     step_dt = duration_s / steps
@@ -111,6 +125,17 @@ def collect(
         avail_mb_samples.append(int(vm.available // (1024 * 1024)))
         swap_pct_samples.append(sw_pct)
         cpu_samples.append(float(psutil.cpu_percent(interval=None)))
+
+        try:
+            cur_disk = psutil.disk_io_counters()
+            if prev_disk is not None and cur_disk is not None:
+                r_mb = max(0, cur_disk.read_bytes - prev_disk.read_bytes) / (1024 * 1024 * dt)
+                w_mb = max(0, cur_disk.write_bytes - prev_disk.write_bytes) / (1024 * 1024 * dt)
+                disk_read_samples.append(round(r_mb, 2))
+                disk_write_samples.append(round(w_mb, 2))
+            prev_disk = cur_disk
+        except Exception:
+            pass
 
         step_mem: dict[int, Any] = {}
         for proc in psutil.process_iter(["pid", "name"]):
@@ -142,10 +167,14 @@ def collect(
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
                 continue
 
-        paging_state, sin_s, sout_s, faults_s = _call_paging_stats(paging_state, dt, step_mem)
+        paging_state, sin_s, sout_s, faults_s, hard_s, p_src = _call_paging(paging_state, dt, step_mem)
         sin_samples.append(sin_s)
         sout_samples.append(sout_s)
         fault_samples.append(faults_s)
+        if hard_s is not None:
+            hard_fault_samples.append(hard_s)
+        if p_src is not None:
+            paging_sources.append(p_src)
 
         if progress_cb is not None:
             progress_cb(min(0.95, max((step + 1) / steps, (time.monotonic() - start_t) / duration_s)))
@@ -166,12 +195,23 @@ def collect(
         avg_proc_cpu = (sum(samples) / len(samples)) / cores
         avg_proc_cpu = round(min(100.0, max(0.0, avg_proc_cpu)), 1)
         exe_path: str | None = None
+        ppid: int | None = None
+        ctime: float | None = None
         cached_proc = proc_cache.get(pid)
         if cached_proc is not None:
             try:
                 exe_path = cached_proc.exe()
             except (psutil.AccessDenied, psutil.NoSuchProcess, psutil.ZombieProcess, OSError):
                 exe_path = None
+            try:
+                ppid = cached_proc.ppid()
+            except (psutil.AccessDenied, psutil.NoSuchProcess, psutil.ZombieProcess, OSError, AttributeError):
+                ppid = None
+            try:
+                ctime = float(cached_proc.create_time())
+            except (psutil.AccessDenied, psutil.NoSuchProcess, psutil.ZombieProcess, OSError, AttributeError):
+                ctime = None
+        proc_identity[pid] = (ppid, ctime)
         top_processes.append(
             ProcessInfo(
                 pid=pid,
@@ -181,13 +221,20 @@ def collect(
                 idle=avg_proc_cpu < 1.0,
                 protected=is_protected(raw_name, exe_path=exe_path, pid=pid),
                 impact=0.0,
+                ppid=ppid,
+                create_time=ctime,
+                group_key=display.lower(),
             )
         )
 
     startup_items = _os_mod.get_startup_items()
+    commit_pct = _os_mod.get_commit_pct() if hasattr(_os_mod, "get_commit_pct") else None
 
     if progress_cb is not None:
         progress_cb(1.0)
+
+    paging_source = paging_sources[-1] if paging_sources else None
+    hard_faults = round(sum(hard_fault_samples) / len(hard_fault_samples), 1) if hard_fault_samples else None
 
     return Snapshot(
         ts=int(time.time()),
@@ -208,4 +255,9 @@ def collect(
         ),
         processes=top_processes,
         startup=startup_items,
+        hard_faults_per_s=hard_faults,
+        commit_pct=commit_pct,
+        paging_source=paging_source,
+        disk_read_mb_s=round(sum(disk_read_samples) / len(disk_read_samples), 2) if disk_read_samples else None,
+        disk_write_mb_s=round(sum(disk_write_samples) / len(disk_write_samples), 2) if disk_write_samples else None,
     )

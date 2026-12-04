@@ -148,3 +148,74 @@ def test_red_team_safety_refusals(tmp_path, monkeypatch) -> None:
         proc.terminate()
         proc.wait(timeout=5)
         assert len(undo_log.list_all(log_path=log)) > 0
+
+
+def test_pid_reuse_rejected_on_undo_and_resume_all(tmp_path, monkeypatch) -> None:
+    """undo and resume_all refuse if a PID was recycled by a process with a different create_time or name."""
+    monkeypatch.setattr(whitelist, "is_foreground", lambda pid: False)
+    log = tmp_path / "actions.json"
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(15)"])
+    try:
+        time.sleep(0.6)
+        rec = actions.apply(ActionRequest(type="suspend", target=str(proc.pid)), log_path=log, cpu_check_s=0.3)
+        assert rec.status == "applied", rec.message
+        assert "pid_create_time" in rec.before
+        assert "proc_name" in rec.before
+
+        # Tamper recorded create_time to simulate PID recycling by a newer process
+        tampered = rec.model_copy(
+            update={"before": {**rec.before, "pid_create_time": rec.before["pid_create_time"] - 500.0}}
+        )
+        undo_log.save(tampered, log_path=log)
+
+        u_rec = actions.undo(rec.id, log_path=log)
+        assert u_rec.status == "failed"
+        assert "recycled" in u_rec.message.lower()
+
+        resumed = actions.resume_all(log_path=log)
+        assert len(resumed) == 1
+        assert resumed[0].status == "failed"
+        assert "recycled" in resumed[0].message.lower()
+
+        # Restore original create_time and resume cleanly before terminating
+        undo_log.save(rec, log_path=log)
+        ok_undo = actions.undo(rec.id, log_path=log)
+        assert ok_undo.status == "undone"
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+
+
+def test_exited_process_and_access_denied_on_undo(tmp_path, monkeypatch) -> None:
+    """undo fails gracefully when target process has exited or raises AccessDenied."""
+    monkeypatch.setattr(whitelist, "is_foreground", lambda pid: False)
+    log = tmp_path / "actions.json"
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(15)"])
+    rec = actions.apply(ActionRequest(type="lower_priority", target=str(proc.pid)), log_path=log)
+    assert rec.status == "applied"
+    proc.terminate()
+    proc.wait(timeout=5)
+
+    u_dead = actions.undo(rec.id, log_path=log)
+    assert u_dead.status == "failed"
+    assert "exited" in u_dead.message.lower() or "no longer" in u_dead.message.lower()
+
+    # Simulate AccessDenied during Process.nice() restore
+    proc2 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(15)"])
+    try:
+        rec2 = actions.apply(ActionRequest(type="lower_priority", target=str(proc2.pid)), log_path=log)
+        assert rec2.status == "applied"
+
+        class _DenyNice(psutil.Process):
+            def nice(self, value=None):
+                if value is not None:
+                    raise psutil.AccessDenied(self.pid)
+                return super().nice()
+
+        monkeypatch.setattr(actions.psutil, "Process", _DenyNice)
+        u_deny = actions.undo(rec2.id, log_path=log)
+        assert u_deny.status == "failed"
+        assert "undo failed" in u_deny.message.lower() or "access" in u_deny.message.lower()
+    finally:
+        proc2.terminate()
+        proc2.wait(timeout=5)

@@ -60,3 +60,39 @@ def test_windows_fault_divisor_used_when_swap_rates_zero() -> None:
     )
     _, subs, _ = compute_score(snap)
     assert subs.paging in (12, 13)
+
+
+def test_windows_pdh_distinguishes_soft_faults_from_disk_paging() -> None:
+    """PDH disk paging avoids penalizing soft faults while catching real thrashing."""
+    normal = Snapshot(
+        ts=1,
+        ram=RamInfo(total_mb=16000, used_pct=70.0, avail_mb=4800),
+        swap=SwapInfo(used_pct=2.0, sin_per_s=2.0, sout_per_s=0.0),
+        faults_per_s=30000.0,
+        hard_faults_per_s=1.0,
+        paging_source="pdh_disk_paging",
+        cpu=CpuInfo(avg_pct=15.0, cores=8),
+        processes=[],
+        startup=[],
+    )
+    _, norm_subs, _ = compute_score(normal)
+    assert norm_subs.paging == 0
+
+    thrashing = normal.model_copy(
+        update={
+            "swap": SwapInfo(used_pct=80.0, sin_per_s=220.0, sout_per_s=180.0),
+            "hard_faults_per_s": 85.0,
+        }
+    )
+    _, thrash_subs, _ = compute_score(thrashing)
+    assert thrash_subs.paging == 25
+
+    unavailable = normal.model_copy(
+        update={
+            "swap": SwapInfo(used_pct=0.0, sin_per_s=0.0, sout_per_s=0.0),
+            "hard_faults_per_s": None,
+            "paging_source": "unavailable",
+        }
+    )
+    _, unavail_subs, _ = compute_score(unavailable)
+    assert unavail_subs.paging == 0

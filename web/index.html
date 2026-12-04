@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Revive — Explainable PC Performance Doctor</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Ccircle cx='18' cy='18' r='16' fill='%230c7b72'/%3E%3Cpolyline points='7,19 13,19 15.5,12 19,25 22,17 24,19 29,19' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <title>Revive — Explainable Computer Health Intelligence</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Ccircle cx='18' cy='18' r='16' fill='%2326221E'/%3E%3Cpolyline points='7,19 13,19 15.5,12 19,25 22,17 24,19 29,19' fill='none' stroke='%23F6F3EE' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
   <div class="app-shell">
     <div id="offline-banner" class="banner banner-error hidden" role="alert">
       <div>
-        <strong>Backend unreachable.</strong> Start the Revive server in your terminal with:
-        <code>python run.py</code>
+        <strong>Backend unreachable.</strong> Start Revive locally with:
+        <code>$env:REVIVE_SIMULATE="1"; python run.py</code>
       </div>
       <button type="button" id="retry-health-btn" class="btn btn-secondary btn-sm">Retry</button>
     </div>
@@ -20,32 +20,77 @@
     <header class="top-header">
       <div class="brand">
         <svg class="brand-logo" viewBox="0 0 36 36" width="32" height="32" aria-hidden="true">
-          <circle cx="18" cy="19" r="13" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="62 20" stroke-dashoffset="-7" stroke-linecap="round" />
-          <line x1="18" y1="4" x2="18" y2="14" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
-          <polyline points="8,20 13,20 15.5,14.5 18.5,24.5 21,18 23.5,20 28,20" fill="none" stroke="var(--brand)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="18" cy="19" r="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-dasharray="62 20" stroke-dashoffset="-7" stroke-linecap="round" />
+          <line x1="18" y1="4" x2="18" y2="14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+          <polyline points="8,20 13,20 15.5,14.5 18.5,24.5 21,18 23.5,20 28,20" fill="none" stroke="var(--color-accent-clay)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
         <div>
           <h1 class="brand-title">Revive</h1>
-          <p class="brand-sub">Explainable Performance Doctor</p>
+          <p class="brand-sub">Explainable Computer Health Intelligence</p>
         </div>
       </div>
 
-      <nav class="tabs" role="tablist" aria-label="Dashboard sections">
-        <button type="button" class="tab-btn active" role="tab" id="tab-scan" aria-selected="true" aria-controls="panel-scan" data-tab="scan">Scan</button>
-        <button type="button" class="tab-btn" role="tab" id="tab-fix" aria-selected="false" aria-controls="panel-fix" data-tab="fix" tabindex="-1">Fix</button>
-        <button type="button" class="tab-btn" role="tab" id="tab-report" aria-selected="false" aria-controls="panel-report" data-tab="report" tabindex="-1">Report</button>
-      </nav>
-
       <div class="header-meta">
+        <span id="status-pill" class="badge badge-neutral" aria-live="polite">Status: Ready</span>
+        <span id="context-pill" class="badge badge-neutral" title="Detected device context">Context: Auto</span>
         <span id="mode-badge" class="badge badge-neutral" aria-live="polite">Connecting…</span>
-        <button type="button" id="theme-toggle" class="btn btn-ghost btn-sm" aria-label="Toggle color theme" title="Switch light or dark theme">
-          Theme: Auto
+        <button type="button" id="theme-toggle" class="btn btn-secondary btn-sm" aria-label="Toggle color theme" title="Switch light or dark theme">
+          Theme: Light
         </button>
       </div>
     </header>
 
+    <!-- HORIZONTAL GROUPED NAVIGATION BAR -->
+    <nav class="horiz-nav-wrap" aria-label="Primary sections">
+      <div class="horiz-nav" role="tablist" aria-label="Dashboard sections">
+        <div class="nav-group">
+          <span class="nav-group-label">Monitor</span>
+          <div class="nav-group-pills">
+            <button type="button" class="tab-btn active" role="tab" id="tab-scan" aria-selected="true" aria-controls="panel-scan" data-tab="scan">Scan</button>
+            <button type="button" class="tab-btn" role="tab" id="tab-twin" aria-selected="false" aria-controls="panel-twin" data-tab="twin" tabindex="-1">Digital Twin</button>
+            <button type="button" class="tab-btn" role="tab" id="tab-predict" aria-selected="false" aria-controls="panel-predict" data-tab="predict" tabindex="-1">Predictive Doctor</button>
+            <button type="button" class="tab-btn" role="tab" id="tab-fleet" aria-selected="false" aria-controls="panel-fleet" data-tab="fleet" tabindex="-1">Fleet Intelligence</button>
+          </div>
+        </div>
+
+        <span class="nav-divider" aria-hidden="true"></span>
+
+        <div class="nav-group">
+          <span class="nav-group-label">Diagnose</span>
+          <div class="nav-group-pills">
+            <button type="button" class="tab-btn" role="tab" id="tab-rca" aria-selected="false" aria-controls="panel-rca" data-tab="rca" tabindex="-1">Root Cause</button>
+            <button type="button" class="tab-btn" role="tab" id="tab-detective" aria-selected="false" aria-controls="panel-detective" data-tab="detective" tabindex="-1">Incident Detective</button>
+            <button type="button" class="tab-btn" role="tab" id="tab-insights" aria-selected="false" aria-controls="panel-insights" data-tab="insights" tabindex="-1">Performance Insights</button>
+            <button type="button" class="tab-btn" role="tab" id="tab-assistant" aria-selected="false" aria-controls="panel-assistant" data-tab="assistant" tabindex="-1">Health Assistant</button>
+          </div>
+        </div>
+
+        <span class="nav-divider" aria-hidden="true"></span>
+
+        <div class="nav-group">
+          <span class="nav-group-label">Optimize</span>
+          <div class="nav-group-pills">
+            <button type="button" class="tab-btn" role="tab" id="tab-advisor" aria-selected="false" aria-controls="panel-advisor" data-tab="advisor" tabindex="-1">Advisor &amp; What-If</button>
+            <button type="button" class="tab-btn" role="tab" id="tab-fix" aria-selected="false" aria-controls="panel-fix" data-tab="fix" tabindex="-1">Fix &amp; Self-Heal</button>
+            <button type="button" class="tab-btn" role="tab" id="tab-report" aria-selected="false" aria-controls="panel-report" data-tab="report" tabindex="-1">Verification</button>
+            <button type="button" class="tab-btn" role="tab" id="tab-lab" aria-selected="false" aria-controls="panel-lab" data-tab="lab" tabindex="-1">Experiment Lab</button>
+          </div>
+        </div>
+
+        <span class="nav-divider" aria-hidden="true"></span>
+
+        <div class="nav-group">
+          <span class="nav-group-label">Learn &amp; History</span>
+          <div class="nav-group-pills">
+            <button type="button" class="tab-btn" role="tab" id="tab-learning" aria-selected="false" aria-controls="panel-learning" data-tab="learning" tabindex="-1">Contextual Learning</button>
+            <button type="button" class="tab-btn" role="tab" id="tab-passport" aria-selected="false" aria-controls="panel-passport" data-tab="passport" tabindex="-1">Passport</button>
+          </div>
+        </div>
+      </div>
+    </nav>
+
     <div id="scenario-bar" class="scenario-bar hidden" aria-label="Simulation scenario switcher">
-      <span class="scenario-label">Simulated scenario:</span>
+      <span class="scenario-label">Simulated scenario (Shift+S):</span>
       <div class="scenario-pills" role="group" aria-label="Scenario presets">
         <button type="button" class="btn btn-sm scenario-btn active" data-scenario="memory_bound">Memory-bound</button>
         <button type="button" class="btn btn-sm scenario-btn" data-scenario="startup_bloat">Startup-bloat</button>
@@ -57,22 +102,19 @@
     <div id="global-alert" class="banner banner-warn hidden" role="status" aria-live="polite"></div>
 
     <main class="main-content">
-      <!-- SCAN TAB -->
+      <!-- 1. OVERVIEW / SCAN TAB -->
       <section id="panel-scan" class="tab-panel" role="tabpanel" aria-labelledby="tab-scan">
-        <div class="how-strip" aria-label="How Revive works">
-          <div class="how-step"><span class="how-num">1</span><span><strong>Measure</strong><small>RAM, paging, CPU &amp; startup</small></span></div>
-          <div class="how-step"><span class="how-num">2</span><span><strong>Explain</strong><small>Plain-language OS diagnosis</small></span></div>
-          <div class="how-step"><span class="how-num">3</span><span><strong>Fix safely</strong><small>Confirmed &amp; reversible</small></span></div>
-          <div class="how-step"><span class="how-num">4</span><span><strong>Prove</strong><small>Before / after verification</small></span></div>
-        </div>
-
-        <div class="card scan-action-card">
+        <div class="card welcome-card">
           <div class="scan-action-row">
             <div>
-              <h2>System Health Check</h2>
-              <p class="muted" id="scan-subtitle">Samples real memory pressure, page activity, CPU load, and startup items without touching any system files.</p>
+              <span class="eyebrow">System Health Overview</span>
+              <h2 class="editorial-h2">Calm, Measurable Diagnostics</h2>
+              <p class="muted" id="scan-subtitle">Inspect memory, paging, CPU, disk throughput, and startup entries deterministically without modifying protected files.</p>
+              <p class="muted small-meta" id="last-scan-line">Last scan: Not yet recorded</p>
             </div>
-            <button type="button" id="scan-btn" class="btn btn-primary">Scan my PC</button>
+            <div class="report-btn-group">
+              <button type="button" id="scan-btn" class="btn btn-primary">Scan my PC</button>
+            </div>
           </div>
           <div id="scan-progress-wrap" class="progress-wrap hidden" aria-live="polite">
             <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="scan-progressbar">
@@ -82,14 +124,31 @@
           </div>
         </div>
 
+        <div class="card quick-nav-card">
+          <div class="scan-action-row">
+            <div>
+              <span class="eyebrow">Quick Navigation</span>
+              <p class="muted">Jump directly into trend forecasting, root-cause tracing, evidence audits, or Q&amp;A.</p>
+            </div>
+            <div class="report-btn-group">
+              <button type="button" class="btn btn-secondary btn-sm nav-jump" data-jump="twin">Digital Twin</button>
+              <button type="button" class="btn btn-secondary btn-sm nav-jump" data-jump="predict">Predictive Doctor</button>
+              <button type="button" class="btn btn-secondary btn-sm nav-jump" data-jump="rca">Root Cause</button>
+              <button type="button" class="btn btn-secondary btn-sm nav-jump" data-jump="insights">Performance Insights</button>
+              <button type="button" class="btn btn-secondary btn-sm nav-jump" data-jump="assistant">Health Assistant</button>
+            </div>
+          </div>
+        </div>
+
         <div id="scan-empty" class="card empty-state">
           <h3>Ready for your first checkup</h3>
-          <p class="muted">Click <strong>Scan my PC</strong> to measure where your hardware is slowing down and why.</p>
+          <p class="muted">Click <strong>Scan my PC</strong> above to establish your telemetry snapshot, calibrate your Digital Twin, and unlock forecasts and insights.</p>
         </div>
 
         <div id="scan-results" class="hidden">
           <div class="scan-grid">
             <div class="card gauge-card">
+              <span class="eyebrow">Health Score</span>
               <div class="gauge-wrap">
                 <svg class="gauge-svg" viewBox="0 0 160 160" width="160" height="160" aria-label="Health score gauge">
                   <circle class="gauge-bg" cx="80" cy="80" r="64" />
@@ -110,13 +169,13 @@
               <div class="explain-head">
                 <span class="chip" id="explain-concept">—</span>
               </div>
-              <h3 id="explain-title">—</h3>
+              <h3 class="editorial-h3" id="explain-title">—</h3>
               <p id="explain-text" class="explain-text"></p>
               <div class="analogy-box">
                 <strong>Everyday analogy:</strong> <span id="explain-analogy"></span>
               </div>
               <div class="learn-wrap">
-                <button type="button" id="learn-toggle" class="btn btn-ghost btn-sm" aria-expanded="false" aria-controls="learn-body">
+                <button type="button" id="learn-toggle" class="btn btn-secondary btn-sm" aria-expanded="false" aria-controls="learn-body">
                   Learn how the OS handles this
                 </button>
                 <div id="learn-body" class="learn-body hidden">
@@ -126,41 +185,485 @@
             </div>
           </div>
 
-          <div id="pagefile-advice" class="card advice-card hidden">
-            <h3>Virtual Memory &amp; Pagefile Advice (Read-only)</h3>
-            <p>Your system is under heavy memory pressure. Keep Windows virtual memory on <strong>System managed</strong> and ensure at least 5–10 GB of free disk space on your OS drive so paging does not stall. <strong>Revive never modifies your pagefile or swap settings.</strong></p>
+          <div class="card">
+            <span class="eyebrow">Hardware &amp; Subsystem Overview</span>
+            <div id="overview-kpis" class="kpi-strip"></div>
           </div>
 
-          <div class="card">
-            <h3>Score Breakdown (Points Lost)</h3>
-            <div class="subscores-grid" id="subscores-grid"></div>
+          <div id="pagefile-advice" class="card advice-card hidden">
+            <h3>Virtual Memory &amp; Pagefile Advice (Read-only)</h3>
+            <p>Physical memory pressure is elevated. Keep Windows virtual memory on <strong>System managed</strong> and leave 5–10 GB free disk space on your OS drive. <strong>Revive never modifies pagefile settings.</strong></p>
+          </div>
+
+          <div class="scan-grid">
+            <div class="card">
+              <span class="eyebrow">Penalty Breakdown</span>
+              <h3>Subscore Deductions</h3>
+              <div class="subscores-grid" id="subscores-grid"></div>
+            </div>
+
+            <div class="card">
+              <span class="eyebrow">Key Highlights</span>
+              <h3>Insights &amp; Emerging Signals</h3>
+              <div id="overview-highlights" class="passport-history"></div>
+            </div>
           </div>
         </div>
       </section>
 
-      <!-- FIX TAB -->
+      <!-- 2. DIGITAL TWIN TAB -->
+      <section id="panel-twin" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-twin">
+        <div class="card">
+          <div class="scan-action-row">
+            <div>
+              <span class="eyebrow">Feature 2 · Personal Baseline</span>
+              <h2 class="editorial-h2">Personal Computer Digital Twin</h2>
+              <p class="muted" id="twin-status-line">Loading personal baseline…</p>
+            </div>
+            <div class="report-btn-group">
+              <span id="twin-calib-badge" class="badge badge-neutral">Checking…</span>
+              <label class="inline-control" for="twin-interval-select">
+                <span>Sample interval:</span>
+                <select id="twin-interval-select" class="select-sm">
+                  <option value="5">5s</option>
+                  <option value="8" selected>8s</option>
+                  <option value="15">15s</option>
+                  <option value="30">30s</option>
+                </select>
+              </label>
+              <button type="button" id="twin-sample-btn" class="btn btn-primary btn-sm">Sample now</button>
+            </div>
+          </div>
+          <div id="twin-kpis" class="kpi-strip"></div>
+        </div>
+
+        <div class="card">
+          <div class="chart-head">
+            <h3>Historical Metric Trends</h3>
+            <span class="tag tag-measured" id="twin-source-tag">telemetry</span>
+          </div>
+          <div id="twin-chart-empty" class="empty-inline hidden">
+            <p class="muted">No telemetry samples recorded yet. Click <strong>Sample now</strong> or run a scan.</p>
+          </div>
+          <div class="chart-box chart-box-lg" id="twin-chart-wrap"><canvas id="chart-twin-trends"></canvas></div>
+        </div>
+
+        <div class="scan-grid">
+          <div class="card">
+            <h3>Current Drift vs Personal Baseline</h3>
+            <div id="twin-drift-grid" class="subscores-grid"></div>
+          </div>
+          <div class="card">
+            <h3>Detected Abnormal Incidents</h3>
+            <ul id="twin-incidents-list" class="tags-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. PREDICTIVE DOCTOR TAB (FEATURE 10) -->
+      <section id="panel-predict" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-predict">
+        <div class="card">
+          <div class="scan-action-row">
+            <div>
+              <span class="eyebrow">Feature 10 · Statistical Forecasting</span>
+              <h2 class="editorial-h2">Predictive Doctor</h2>
+              <p class="muted" id="predict-subtitle">Short-term linear trend estimates over Digital Twin history.</p>
+            </div>
+            <div class="report-btn-group">
+              <span id="predict-sufficiency-badge" class="badge badge-neutral">Checking samples…</span>
+              <span id="predict-confidence-badge" class="badge badge-neutral">Confidence: —</span>
+              <button type="button" id="predict-refresh-btn" class="btn btn-primary btn-sm">Refresh Forecast</button>
+            </div>
+          </div>
+          <div id="predict-warning-banner" class="banner banner-warn hidden"></div>
+          <p class="muted small-meta" id="predict-methodology">—</p>
+        </div>
+
+        <div id="predict-empty" class="card empty-state hidden">
+          <h3>Insufficient historical samples</h3>
+          <p class="muted">Predictive Doctor requires at least <strong>4 Digital Twin samples</strong> to estimate 5-min and 15-min trends (and 6+ for 30-min). Run a scan or click <strong>Sample now</strong> on the Digital Twin tab.</p>
+          <button type="button" class="btn btn-primary btn-sm nav-jump" data-jump="twin">Open Digital Twin</button>
+        </div>
+
+        <div id="predict-content">
+          <div class="card">
+            <div class="chart-head">
+              <h3>Historical Trajectory vs Projected Bounds <span class="tag tag-estimated">estimated</span></h3>
+              <span class="tag tag-measured" id="predict-source-tag">forecast</span>
+            </div>
+            <div class="chart-box chart-box-lg" id="predict-chart-wrap"><canvas id="chart-predict-trends"></canvas></div>
+          </div>
+
+          <div id="predict-cards-grid" class="forecast-grid"></div>
+        </div>
+      </section>
+
+      <!-- 4. FLEET INTELLIGENCE TAB (FEATURE 13) -->
+      <section id="panel-fleet" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-fleet">
+        <div class="card">
+          <div class="scan-action-row">
+            <div>
+              <span class="eyebrow">Feature 13 · Simulated Multi-Device Lab</span>
+              <h2 class="editorial-h2">Fleet Intelligence</h2>
+              <p class="muted" id="fleet-disclaimer">All devices are locally simulated comparison profiles; zero remote computers are contacted.</p>
+            </div>
+            <div class="report-btn-group">
+              <span class="badge badge-sim">Simulated Fleet</span>
+              <button type="button" id="fleet-refresh-btn" class="btn btn-primary btn-sm">Refresh Fleet</button>
+            </div>
+          </div>
+          <div id="fleet-kpis" class="kpi-strip"></div>
+        </div>
+
+        <div class="card">
+          <div class="lab-controls">
+            <label class="inline-control" for="fleet-filter-bottleneck">
+              <span>Bottleneck:</span>
+              <select id="fleet-filter-bottleneck" class="select-sm">
+                <option value="all">All bottlenecks</option>
+                <option value="memory-bound">Memory-bound</option>
+                <option value="cpu-bound">CPU-bound</option>
+                <option value="startup-bloat">Startup-bloat</option>
+                <option value="io-bound">IO-bound</option>
+                <option value="healthy">Healthy</option>
+              </select>
+            </label>
+            <label class="inline-control" for="fleet-filter-status">
+              <span>Status:</span>
+              <select id="fleet-filter-status" class="select-sm">
+                <option value="all">All statuses</option>
+                <option value="critical">Critical</option>
+                <option value="watch">Watch</option>
+                <option value="healthy">Healthy</option>
+              </select>
+            </label>
+            <label class="inline-control" for="fleet-sort-select">
+              <span>Sort by:</span>
+              <select id="fleet-sort-select" class="select-sm">
+                <option value="score_asc">Health Score (Lowest First)</option>
+                <option value="score_desc">Health Score (Highest First)</option>
+                <option value="ram_desc">Highest RAM %</option>
+                <option value="cpu_desc">Highest CPU %</option>
+                <option value="name">Device Name</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div class="scan-grid">
+          <div class="card">
+            <div class="chart-head">
+              <h3>Device Health Score Comparison</h3>
+              <span class="tag tag-estimated">simulated</span>
+            </div>
+            <div class="chart-box chart-box-lg"><canvas id="chart-fleet-scores"></canvas></div>
+          </div>
+
+          <div class="card">
+            <h3>Simulated Fleet Alerts</h3>
+            <ul id="fleet-alerts-list" class="tags-list"></ul>
+          </div>
+        </div>
+
+        <div class="scan-grid">
+          <div class="card">
+            <h3>Simulated Device Inventory</h3>
+            <div class="table-wrap">
+              <table class="proc-table">
+                <thead>
+                  <tr>
+                    <th>Device</th>
+                    <th>Score</th>
+                    <th>RAM</th>
+                    <th>CPU</th>
+                    <th>Bottleneck</th>
+                    <th>Inspect</th>
+                  </tr>
+                </thead>
+                <tbody id="fleet-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card" id="fleet-detail-card">
+            <span class="eyebrow">Device Inspector</span>
+            <h3 id="fleet-detail-title">Select a simulated device</h3>
+            <div id="fleet-detail-kpis" class="kpi-strip"></div>
+            <p class="muted" id="fleet-detail-note"></p>
+            <div class="chart-box"><canvas id="chart-fleet-detail"></canvas></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. ROOT CAUSE TAB -->
+      <section id="panel-rca" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-rca">
+        <div id="rca-empty" class="card empty-state">
+          <h3>Run a scan first</h3>
+          <p class="muted">Root Cause builds a causal evidence graph tying processes and startup entries to measured slowdowns.</p>
+          <button type="button" class="btn btn-primary btn-sm nav-jump" data-jump="scan">Go to Scan</button>
+        </div>
+
+        <div id="rca-content" class="hidden">
+          <div class="card">
+            <div class="scan-action-row">
+              <div>
+                <span class="eyebrow">Feature 3 · Dependency Tracing</span>
+                <h2 class="editorial-h2">Root Cause Relationship Engine</h2>
+                <p class="muted" id="rca-summary">—</p>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm nav-jump" data-jump="advisor">Simulate Fixes in Advisor</button>
+            </div>
+            <div id="rca-incomplete" class="banner banner-warn hidden"></div>
+          </div>
+
+          <div class="card">
+            <h3>Primary Causal Groups</h3>
+            <p class="muted">Processes and startup links grouped by application family with evidence confidence.</p>
+            <div id="rca-groups" class="causes-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="scan-action-row">
+              <div>
+                <h3>Evidence Graph Edges</h3>
+                <p class="muted">Separates <code>measured_causation</code> from <code>correlated</code> signals and <code>structural_link</code> ties.</p>
+              </div>
+              <label class="inline-control" for="rca-edge-filter">
+                <span>Filter:</span>
+                <select id="rca-edge-filter" class="select-sm">
+                  <option value="all">All categories</option>
+                  <option value="measured_causation">Measured Causation</option>
+                  <option value="correlated">Correlated</option>
+                  <option value="structural_link">Structural Link</option>
+                </select>
+              </label>
+            </div>
+            <div id="rca-edges-list" class="edge-cards"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. INCIDENT DETECTIVE TAB (FEATURE 11) -->
+      <section id="panel-detective" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-detective">
+        <div class="card">
+          <div class="scan-action-row">
+            <div>
+              <span class="eyebrow">Feature 11 · Forensic Timeline</span>
+              <h2 class="editorial-h2">Incident Detective</h2>
+              <p class="muted" id="detective-summary">Reconstructs before, during, and after metrics for captured performance incidents.</p>
+            </div>
+            <button type="button" id="detective-refresh-btn" class="btn btn-primary btn-sm">Refresh Incidents</button>
+          </div>
+        </div>
+
+        <div id="detective-empty" class="card empty-state hidden">
+          <h3>No recorded incidents yet</h3>
+          <p class="muted" id="detective-empty-text">Run a system scan (e.g., Memory-bound scenario) to log drift or anomaly events into Incident Detective.</p>
+          <button type="button" class="btn btn-primary btn-sm nav-jump" data-jump="scan">Go to Scan</button>
+        </div>
+
+        <div id="detective-content" class="hidden">
+          <div class="scan-grid">
+            <div class="card">
+              <h3>Recorded Incident History</h3>
+              <div id="detective-list" class="causes-list"></div>
+            </div>
+
+            <div class="card">
+              <div class="chart-head">
+                <h3>Before / During / After Trajectory</h3>
+                <span class="tag tag-measured" id="detective-sev-badge">incident</span>
+              </div>
+              <div id="detective-missing-banner" class="banner banner-warn hidden"></div>
+              <div id="detective-bda-kpis" class="kpi-strip"></div>
+              <div class="chart-box"><canvas id="chart-detective-bda"></canvas></div>
+              <p class="muted small-meta" id="detective-disclaimer"></p>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Chronological Timeline &amp; Contributing Processes</h3>
+            <div id="detective-timeline" class="edge-cards"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. EXPLAINABLE PERFORMANCE INSIGHTS TAB (FEATURE 15) -->
+      <section id="panel-insights" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-insights">
+        <div id="insights-empty" class="card empty-state">
+          <h3>Run a scan first</h3>
+          <p class="muted">Explainable Performance Insights audits every diagnostic rule, threshold, alternative hypothesis, and missing sensor behind your score.</p>
+          <button type="button" class="btn btn-primary btn-sm nav-jump" data-jump="scan">Go to Scan</button>
+        </div>
+
+        <div id="insights-content" class="hidden">
+          <div class="card">
+            <div class="scan-action-row">
+              <div>
+                <span class="eyebrow">Feature 15 · Transparent Reasoning Audit</span>
+                <h2 class="editorial-h2">Explainable Performance Insights</h2>
+                <p class="muted" id="insights-headline">—</p>
+              </div>
+              <div class="report-btn-group">
+                <span id="insights-quality-badge" class="badge badge-neutral">Quality: —</span>
+                <span id="insights-conf-badge" class="badge badge-neutral">Confidence: —</span>
+              </div>
+            </div>
+            <ul id="insights-rules-list" class="tags-list"></ul>
+          </div>
+
+          <div class="insights-buckets-grid" id="insights-buckets-grid"></div>
+
+          <div class="scan-grid">
+            <div class="card">
+              <h3>Alternative Hypotheses Considered</h3>
+              <ul id="insights-alt-list" class="tags-list"></ul>
+            </div>
+            <div class="card">
+              <h3>What Would Change This Conclusion</h3>
+              <ul id="insights-change-list" class="tags-list"></ul>
+              <div id="insights-related-incidents" class="related-links-row"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Recommendation Ranking Justification</h3>
+            <div id="insights-rec-reasoning" class="causes-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 8. NATURAL LANGUAGE SYSTEM HEALTH ASSISTANT TAB (FEATURE 12) -->
+      <section id="panel-assistant" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-assistant">
+        <div class="card">
+          <div class="scan-action-row">
+            <div>
+              <span class="eyebrow">Feature 12 · Deterministic Local Rule Engine</span>
+              <h2 class="editorial-h2">System Health Assistant</h2>
+              <p class="muted">Ask plain-language questions about your scan, memory, CPU, P95 baselines, paging, or incidents. Zero external services, zero command execution.</p>
+            </div>
+            <span class="badge badge-live">Local · Read-Only</span>
+          </div>
+
+          <div class="chip-bar" id="assistant-prompts-bar" role="group" aria-label="Suggested questions"></div>
+
+          <div id="assistant-feed" class="assistant-feed" aria-live="polite">
+            <div class="assistant-msg assistant-bot">
+              <div class="assistant-meta"><strong>Revive Assistant</strong> <span class="tag tag-measured">deterministic</span></div>
+              <p>Ask any suggested question above (or type your own) to inspect current or simulated telemetry with exact evidence citations.</p>
+            </div>
+          </div>
+
+          <form id="assistant-form" class="assistant-form">
+            <input type="text" id="assistant-input" class="input-text" placeholder="Ask e.g. Why is my laptop slow? or What does P95 mean?" aria-label="Ask a computer health question" required />
+            <button type="submit" id="assistant-send-btn" class="btn btn-primary">Ask</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- 9. ADVISOR & WHAT-IF TAB -->
+      <section id="panel-advisor" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-advisor">
+        <div id="advisor-empty" class="card empty-state">
+          <h3>Run a scan first</h3>
+          <p class="muted">Context Advisor ranks fixes based on battery state, active meetings, and hardware bottleneck, and feeds the Live What-If Simulator.</p>
+          <button type="button" class="btn btn-primary btn-sm nav-jump" data-jump="scan">Go to Scan</button>
+        </div>
+
+        <div id="advisor-content" class="hidden">
+          <div class="card">
+            <div class="scan-action-row">
+              <div>
+                <span class="eyebrow">Optimize · Context &amp; Projection</span>
+                <h2 class="editorial-h2">Context-Aware Performance Advisor</h2>
+                <p class="muted" id="advisor-headline">Loading context…</p>
+              </div>
+              <label class="inline-control" for="context-mode-select">
+                <span>Context mode:</span>
+                <select id="context-mode-select" class="select-sm">
+                  <option value="auto">Auto</option>
+                  <option value="study">Study</option>
+                  <option value="meeting">Meeting Guard</option>
+                  <option value="battery_saver">Battery Saver</option>
+                </select>
+              </label>
+            </div>
+            <div id="context-signals" class="kpi-strip"></div>
+            <div id="advisor-healthy-banner" class="banner banner-ok hidden"></div>
+          </div>
+
+          <div class="card whatif-card" id="whatif-box">
+            <div class="scan-action-row">
+              <div>
+                <h3>Live What-If Performance Simulator <span class="tag tag-estimated">estimated</span></h3>
+                <p class="muted" id="whatif-result-line">Select candidate fixes below (or pick a preset) to estimate projected score &amp; deltas without changing OS state.</p>
+              </div>
+              <div class="report-btn-group">
+                <button type="button" id="whatif-preset-idle" class="btn btn-secondary btn-sm">Preset: Idle Hogs</button>
+                <button type="button" id="whatif-preset-startup" class="btn btn-secondary btn-sm">Preset: Non-critical Startup</button>
+                <button type="button" id="whatif-clear-btn" class="btn btn-secondary btn-sm">Clear</button>
+                <button type="button" id="whatif-run-btn" class="btn btn-primary btn-sm">Simulate Selected</button>
+              </div>
+            </div>
+            <div id="whatif-metrics-row" class="kpi-strip hidden"></div>
+            <ul id="whatif-assumptions" class="tags-list hidden"></ul>
+          </div>
+
+          <div class="card">
+            <div class="scan-action-row">
+              <h3>Ranked Context-Aware Recommendations</h3>
+              <button type="button" class="btn btn-secondary btn-sm nav-jump" data-jump="fix">Open Fix &amp; Self-Heal</button>
+            </div>
+            <div id="causes-list" class="causes-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 10. FIX & SELF-HEAL TAB -->
       <section id="panel-fix" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-fix">
+        <div class="card" id="selfheal-card">
+          <div class="scan-action-row">
+            <div>
+              <span class="eyebrow">Optimize · Safeguarded Execution</span>
+              <h2 class="editorial-h2">Safe Self-Healing Engine (Opt-In Policy)</h2>
+              <p class="muted">Disabled by default. Requires explicit opt-in consent, skips active meetings and protected processes, caps at 2 actions/cycle, and honors undo cooldowns.</p>
+            </div>
+            <div class="report-btn-group">
+              <span id="heal-state-badge" class="badge badge-neutral">Disabled by Default</span>
+              <button type="button" id="heal-run-btn" class="btn btn-secondary btn-sm">Run Policy Cycle</button>
+            </div>
+          </div>
+          <div class="policy-grid">
+            <label class="checkbox-row"><input type="checkbox" id="pol-enabled" /> <span>Enable opt-in self-healing (Kill switch)</span></label>
+            <label class="checkbox-row"><input type="checkbox" id="pol-rollback" /> <span>Permit auto-rollback if verification detects regression</span></label>
+            <label class="checkbox-row"><input type="checkbox" id="pol-suspend" checked /> <span>Allow pausing idle background hogs (&lt;1% CPU)</span></label>
+            <label class="checkbox-row"><input type="checkbox" id="pol-prio" checked /> <span>Allow lowering priority of CPU hogs</span></label>
+          </div>
+          <p class="muted policy-limits" id="heal-limits-line">Guardrails: RAM trigger 88% • CPU trigger 85% • Undo cooldown 15 min • Startup disable always requires manual approval.</p>
+          <div id="heal-run-result" class="lab-status-box hidden"></div>
+        </div>
+
         <div id="fix-empty" class="card empty-state">
           <h3>Run a scan first</h3>
-          <p class="muted">Revive needs a system scan before recommending safe, reversible fixes.</p>
+          <p class="muted">Revive needs an active snapshot before previewing process or startup fixes.</p>
+          <button type="button" class="btn btn-primary btn-sm nav-jump" data-jump="scan">Go to Scan</button>
         </div>
 
         <div id="fix-content" class="hidden">
           <div class="card">
             <div class="card-head">
               <div>
-                <h2>Recommended Fixes</h2>
-                <p class="muted">Ranked by impact. Every change previews first, skips protected system processes, and can be undone anytime.</p>
+                <h3>Manual Fixes (Preview &amp; Explicit Approval)</h3>
+                <p class="muted">Every fix opens a dry-run confirmation modal first. All changes can be undone cleanly.</p>
               </div>
             </div>
-            <div id="causes-list" class="causes-list"></div>
+            <div id="fix-manual-list" class="causes-list"></div>
           </div>
 
           <div class="card">
             <div class="card-head">
               <div>
-                <h2>Action History &amp; Undo</h2>
-                <p class="muted">Everything Revive changed in this session. Click Undo to restore the exact previous state.</p>
+                <h3>Action History &amp; Undo</h3>
+                <p class="muted">PID identity (<code>create_time</code>) is verified before every restore.</p>
               </div>
             </div>
             <div id="undo-list" class="undo-list"></div>
@@ -169,7 +672,7 @@
           <div class="card">
             <div class="card-head">
               <div>
-                <h2>Top 10 Processes by Memory</h2>
+                <h3>Top 10 Processes by Memory</h3>
                 <p class="muted">System-critical processes carry a lock badge and are strictly read-only.</p>
               </div>
             </div>
@@ -191,25 +694,26 @@
         </div>
       </section>
 
-      <!-- REPORT TAB -->
+      <!-- 11. VERIFICATION GUARDIAN TAB -->
       <section id="panel-report" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-report">
         <div class="card verify-action-card no-print">
           <div class="scan-action-row">
             <div>
-              <h2>Before &amp; After Verification</h2>
-              <p class="muted">Waits briefly for memory and CPU to settle, then takes a fresh measurement to prove what improved.</p>
+              <span class="eyebrow">Optimize · Outcome Proof</span>
+              <h2 class="editorial-h2">Fix Verification &amp; Regression Guardian</h2>
+              <p class="muted">Re-measures telemetry after settling, classifies Improved / Unchanged / Worsened / Inconclusive, and alerts on regressions.</p>
             </div>
             <div class="report-btn-group">
               <button type="button" id="verify-btn" class="btn btn-primary">Verify my fixes</button>
               <button type="button" id="copy-summary-btn" class="btn btn-secondary hidden">Copy summary</button>
-              <button type="button" id="print-report-btn" class="btn btn-ghost hidden">Print / PDF</button>
+              <button type="button" id="print-report-btn" class="btn btn-secondary hidden">Print / PDF</button>
             </div>
           </div>
         </div>
 
         <div id="report-empty" class="card empty-state">
           <h3>No verification report yet</h3>
-          <p class="muted">After scanning (and optionally applying fixes), click <strong>Verify my fixes</strong> to generate a before/after report.</p>
+          <p class="muted">After scanning (and optionally applying fixes), click <strong>Verify my fixes</strong> to measure before/after outcomes.</p>
         </div>
 
         <div id="report-content" class="hidden">
@@ -225,8 +729,13 @@
                 <span class="hero-score brand-num" id="rep-after-score">—</span>
               </div>
               <div class="delta-badge" id="rep-delta-badge">+0 pts</div>
+              <span class="tag tag-measured" id="rep-outcome-badge">Improved</span>
             </div>
             <p class="muted" id="rep-bottleneck-shift">—</p>
+            <div id="rep-regression-box" class="banner banner-error hidden">
+              <span id="rep-regression-text">Possible regression detected.</span>
+              <button type="button" id="rep-rollback-btn" class="btn btn-secondary btn-sm">Roll back fixes</button>
+            </div>
           </div>
 
           <div class="charts-grid">
@@ -262,7 +771,7 @@
 
           <div class="card" id="rep-estimated-card">
             <div class="card-head">
-              <h3>What Was Measured vs Estimated</h3>
+              <h3>Verification Notes: Measured vs Estimated</h3>
             </div>
             <ul id="rep-tags-list" class="tags-list"></ul>
           </div>
@@ -275,6 +784,141 @@
           </div>
         </div>
       </section>
+
+      <!-- 12. EXPERIMENT LAB TAB -->
+      <section id="panel-lab" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-lab">
+        <div class="card">
+          <div class="scan-action-row">
+            <div>
+              <span class="eyebrow">Optimize · Bounded Stress Test</span>
+              <h2 class="editorial-h2">Controlled Performance Experiment Lab</h2>
+              <p class="muted" id="lab-subtitle">Safely runs bounded, user-initiated workload presets so you can demonstrate and verify Revive diagnosis end-to-end.</p>
+            </div>
+            <span id="lab-mode-badge" class="badge badge-warn">Bounded &amp; Reversible</span>
+          </div>
+          <div class="lab-controls">
+            <label class="inline-control" for="lab-preset-select">
+              <span>Experiment preset:</span>
+              <select id="lab-preset-select" class="select-sm">
+                <option value="memory_pressure">Memory Pressure (600 MB + 1 CPU)</option>
+                <option value="idle_memory">Idle Memory Hog (450 MB @ ~0% CPU)</option>
+                <option value="cpu_contention">CPU Contention (150 MB + 2 CPU)</option>
+                <option value="startup_bloat">Startup Bloat (4 ReviveDemo entries)</option>
+              </select>
+            </label>
+            <label class="inline-control" for="lab-duration-input">
+              <span>Max duration (s):</span>
+              <input id="lab-duration-input" type="number" min="10" max="180" value="60" class="input-sm" />
+            </label>
+            <button type="button" id="lab-start-btn" class="btn btn-primary">Start Experiment</button>
+            <button type="button" id="lab-stop-btn" class="btn btn-secondary" disabled>Stop &amp; Clean Up</button>
+          </div>
+          <div id="lab-status-box" class="lab-status-box">
+            <p class="muted" id="lab-status-text">No experiment running.</p>
+            <div id="lab-metrics-grid" class="subscores-grid"></div>
+          </div>
+        </div>
+
+        <div class="card" id="lab-chart-card">
+          <div class="chart-head">
+            <h3>Before / During / After Experiment Comparison</h3>
+            <span class="tag tag-measured" id="lab-chart-tag">comparison</span>
+          </div>
+          <div id="lab-chart-empty" class="empty-inline">
+            <p class="muted">Start an experiment to capture before, during, and after metrics.</p>
+          </div>
+          <div class="chart-box chart-box-lg hidden" id="lab-chart-wrap"><canvas id="chart-lab-compare"></canvas></div>
+        </div>
+
+        <div class="card">
+          <h3>Recent Experiment Runs</h3>
+          <div id="lab-history-list" class="passport-history"></div>
+        </div>
+      </section>
+
+      <!-- 13. CONTEXTUAL LEARNING TAB (FEATURE 14) -->
+      <section id="panel-learning" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-learning">
+        <div class="card">
+          <div class="scan-action-row">
+            <div>
+              <span class="eyebrow">Feature 14 · Interactive Glossary</span>
+              <h2 class="editorial-h2">Contextual Learning Centre</h2>
+              <p class="muted" id="learning-summary">Understand every metric, statistical rule, and safe optimization behind Revive — linked dynamically to your machine telemetry.</p>
+            </div>
+            <div class="report-btn-group" role="group" aria-label="Explanation depth toggle">
+              <button type="button" id="learn-level-beginner" class="btn btn-primary btn-sm">Beginner View</button>
+              <button type="button" id="learn-level-technical" class="btn btn-secondary btn-sm">Technical View</button>
+            </div>
+          </div>
+
+          <div class="lab-controls">
+            <input type="search" id="learning-search-input" class="input-text" placeholder="Search concepts (e.g. P95, paging, regression, confidence)…" aria-label="Search learning topics" />
+            <label class="inline-control" for="learning-cat-select">
+              <span>Topic group:</span>
+              <select id="learning-cat-select" class="select-sm">
+                <option value="all">All 18 topics</option>
+                <option value="metrics">Hardware Metrics</option>
+                <option value="memory">Memory &amp; Paging</option>
+                <option value="processes">Processes &amp; Startup</option>
+                <option value="statistics">Baselines &amp; Statistics</option>
+                <option value="healing">Optimization &amp; Verification</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div id="learning-topics-grid" class="learning-grid"></div>
+      </section>
+
+      <!-- 14. COMPUTER HEALTH PASSPORT TAB -->
+      <section id="panel-passport" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-passport">
+        <div class="card">
+          <div class="scan-action-row">
+            <div>
+              <span class="eyebrow">History · Portable Audit Record</span>
+              <h2 class="editorial-h2">Computer Health Passport</h2>
+              <p class="muted" id="passport-summary">Persistent longitudinal record. Usernames, hostnames, and personal paths are redacted by default.</p>
+            </div>
+            <div class="report-btn-group">
+              <label class="checkbox-row" for="passport-redact-chk">
+                <input type="checkbox" id="passport-redact-chk" checked />
+                <span>Privacy Redact</span>
+              </label>
+              <button type="button" id="passport-refresh-btn" class="btn btn-secondary btn-sm">Refresh</button>
+              <a id="passport-export-json" href="/passport/export?format=json&amp;redact=true" class="btn btn-secondary btn-sm" download>Export JSON</a>
+              <a id="passport-export-html" href="/passport/export?format=html&amp;redact=true" class="btn btn-primary btn-sm" download>Export HTML</a>
+            </div>
+          </div>
+          <div id="passport-kpis" class="kpi-strip"></div>
+        </div>
+
+        <div class="card">
+          <div class="chart-head">
+            <h3>Health Score Trend History</h3>
+            <span class="tag tag-measured" id="passport-host-tag">passport</span>
+          </div>
+          <div id="passport-chart-empty" class="empty-inline hidden">
+            <p class="muted">No health score samples recorded yet.</p>
+          </div>
+          <div class="chart-box chart-box-lg" id="passport-chart-wrap"><canvas id="chart-passport-score"></canvas></div>
+        </div>
+
+        <div class="scan-grid">
+          <div class="card">
+            <h3>Verification Records</h3>
+            <div id="passport-verifs-list" class="passport-history"></div>
+          </div>
+          <div class="card">
+            <h3>Diagnoses History</h3>
+            <div id="passport-diags-list" class="passport-history"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Audit Log (Redacted Action History)</h3>
+          <div id="passport-actions-list" class="passport-history"></div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -283,7 +927,7 @@
     <div class="modal-card">
       <h2 id="modal-title">Confirm Safe Fix</h2>
       <p id="modal-preview-text" class="modal-body-text">Checking safety preview…</p>
-      <p class="modal-note">You can reverse this change anytime from the Action History panel.</p>
+      <p id="modal-risk-meta" class="modal-note">Risk: — • Reversible: —</p>
       <div class="modal-actions">
         <button type="button" id="modal-cancel-btn" class="btn btn-secondary">Cancel</button>
         <button type="button" id="modal-apply-btn" class="btn btn-primary">Apply fix</button>

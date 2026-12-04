@@ -1,33 +1,32 @@
-# Revive — Explainable PC Performance Doctor
+# Revive — Explainable Computer Health Intelligence & Safe Optimization
 
-Revive is an explainable performance doctor for aging, memory-constrained PCs (such as 4 GB Windows laptops used by students and small organizations) that diagnoses *why* a machine feels sluggish in plain language tied to core OS concepts, applies user-confirmed and fully reversible fixes guarded by a strict safety whitelist, and re-measures the system to prove what changed.
-
-## Problem & Solution
-- **Problem:** Users on low-RAM machines see generic "100% disk" or "slow PC" symptoms and either abandon usable hardware or run risky "PC cleaner" utilities that kill critical services or alter system settings blindly.
-- **Solution:** Revive samples live telemetry (memory pressure, page faults / swap I/O, CPU contention, top processes, startup entries), computes a transparent `0–100` health score, classifies the bottleneck (`memory-bound`, `cpu-bound`, `startup-bloat`, `io-bound`, or `healthy`), teaches the underlying OS mechanism (paging, CPU scheduling, startup load), previews every fix in plain language before applying it, records atomic undo state before changing anything, and verifies improvement with a before/after report.
+Revive is an Open Innovation **Computer Health Intelligence and Performance Optimization Platform** for constrained and everyday PCs. Using deterministic telemetry measurement, statistical baselines, rule-based diagnostics, and strictly safeguarded reversible optimization, Revive explains *why* a machine slows down, forecasts short-term pressure, reconstructs incidents, simulates interventions, and verifies measured before/after improvement — **without external services or AI dependencies**.
 
 ## Architecture
 ```text
-+-------------------------------------------------------------------+
-|  web/ (index.html, style.css, app.js, vendor/chart.min.js)        |
-|  Scan -> Fix (Preview Modal + Undo) -> Report (Chart.js + Print)  |
-+---------------------------------+---------------------------------+
-                                  | HTTP + JSON (127.0.0.1:8000)
-                                  v
-+-------------------------------------------------------------------+
-|  app.py (FastAPI + uvicorn, threadpool collection, /health)       |
-|  REVIVE_SIMULATE=1 -> core/simulate.py                            |
-+---------------------------------+---------------------------------+
-                                  |
-      +---------------------------+---------------------------+
-      v                           v                           v
-core/collector.py         core/score.py               core/actions.py
-+ os_windows.py           core/analyzer.py            core/whitelist.py
-+ os_linux.py             core/explain.py             core/undo.py
-      |                           |                           |
-      +---------------------------+---------------------------+
-                                  v
-                          core/verify.py -> data/{snapshots,actions}.json
++-----------------------------------------------------------------------------+
+|  web/ (Oatstone Light & Dark Design System · Horizontal 4-Group Navigation) |
+|  MONITOR:   Scan · Digital Twin · Predictive Doctor · Fleet Intelligence    |
+|  DIAGNOSE:  Root Cause · Incident Detective · Insights · Health Assistant   |
+|  OPTIMIZE:  Advisor & What-If · Fix & Self-Heal · Verification · Lab        |
+|  HISTORY:   Contextual Learning (18 Topics) · Computer Health Passport      |
++--------------------------------------+--------------------------------------+
+                                       | HTTP + JSON (127.0.0.1:8000)
+                                       v
++-----------------------------------------------------------------------------+
+|  app.py + routes/{twin,repair,platform,insights}.py (FastAPI + uvicorn)     |
+|  REVIVE_SIMULATE=1 -> core/simulate.py (Isolated in-memory demo mode)       |
++--------------------------------------+--------------------------------------+
+                                       |
+      +--------------------------------+--------------------------------+
+      v                                v                                v
+core/{collector,os_*}.py      core/{score,twin,predict,       core/{actions,whitelist,
++ PDH paging / disk I/O       detective,root_cause,context,   undo,self_heal,verify,
++ Context / Lab runner        whatif,insights,assistant,      passport}.py
+                              fleet,learning}.py
+                                       |
+                                       v
+                        data/revive.db (SQLite) + data/actions.json
 ```
 
 ## Setup (5 Commands)
@@ -94,11 +93,11 @@ Use the controlled workload scripts in `lab/` instead of real applications durin
 - **Read-Only Pagefile Guidance:** Revive never edits pagefile or swap configuration; it only offers read-only advice.
 
 ## Limitations
-- **Windows page faults include soft faults:** `psutil.Process.memory_info().num_page_faults` counts both soft (in-memory page table) and hard (disk) faults; busy desktop workloads can therefore show high `faults_per_s` even when disk paging is modest.
-- **Windows swap I/O rates unavailable:** `psutil` does not expose per-second `sin`/`sout` pagefile rates on Windows, so `sin_per_s` and `sout_per_s` report `0.0` and the paging penalty falls back to `faults_per_s / 20`.
-- **Estimated boot savings:** Disabled startup items report an estimated `~2s` boot-time saving per item and are explicitly tagged `estimated` in the verification report.
+- **Simulated vs Live Scope:** Default safe demo runs use `REVIVE_SIMULATE=1` (`REVIVE_NO_BROWSER=1` optional) so zero real OS processes, registry entries, or user files are modified. Real-mode telemetry works natively on Windows 11 via PDH disk paging + `GetPerformanceInfo`; Linux (`core/os_linux.py`) paths remain tested via unit tests/mocks rather than a live Linux kernel.
+- **Estimated Metrics:** Disabled startup boot-time savings (`~2s`/item), What-If projections, Fleet Intelligence comparison nodes, and Predictive Doctor 5/15/30-minute trend bounds are transparent deterministic estimates rather than physical guarantees.
+- **Privilege Boundaries:** Standard user sessions cannot edit `HKLM\Run` entries or protected kernel/OS processes (`is_protected`).
 
-## Future Work
-- ETW / WMI hard-fault-only counter integration on Windows to separate soft faults from real disk page-ins.
-- Historical trend view across `data/snapshots.json` scans.
-- Optional scheduled background checkups for school computer labs.
+## Implemented Documentation
+- `docs/REVIVE_OPEN_INNOVATION_IMPLEMENTATION_REPORT.md` — Complete 15-feature architecture, safety verification, test outputs, and Oatstone UI report.
+- `docs/REVIVE_P0_API_REFERENCE.md` — Full HTTP contract across all v1, P0, and Open Innovation endpoints.
+- `docs/REVIVE_P0_TEST_RESULTS.md` — Automated pytest (`52 passed`) and live HTTP verification logs.

@@ -8,6 +8,23 @@ from pathlib import Path
 
 import psutil
 
+STARTUP_PROTECTED_KEYWORDS = (
+    "security",
+    "defender",
+    "antivirus",
+    "audio",
+    "bluetooth",
+    "touchpad",
+    "driver",
+)
+
+
+def is_startup_protected(name: str) -> bool:
+    """Return True if a startup entry should never be touched."""
+    lower = name.lower()
+    return any(kw in lower for kw in STARTUP_PROTECTED_KEYWORDS)
+
+
 if platform.system() == "Windows":
     from core import os_windows as _os_mod
 else:
@@ -44,11 +61,6 @@ PROTECTED_PIDS = frozenset((0, 4))
 def is_foreground(pid: int) -> bool:
     """Return True if `pid` currently owns the foreground window."""
     return _os_mod.is_foreground_pid(pid)
-
-
-def is_startup_protected(name: str) -> bool:
-    """Return True if a startup entry should never be touched."""
-    return _os_mod.is_startup_protected(name)
 
 
 def is_protected(name: str, exe_path: str | None = None, pid: int | None = None) -> bool:

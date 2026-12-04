@@ -3,41 +3,138 @@
 from __future__ import annotations
 
 import ctypes
+from ctypes import wintypes
 import os
 from pathlib import Path
+import threading
 from typing import Any
 
 import psutil
 
+from core.whitelist import STARTUP_PROTECTED_KEYWORDS, is_startup_protected
 from schemas import StartupItem
 
 RUN_SUBKEYS = (
     ("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Run"),
     ("HKLM", r"Software\Microsoft\Windows\CurrentVersion\Run"),
 )
-STARTUP_PROTECTED_KEYWORDS = (
-    "security",
-    "defender",
-    "antivirus",
-    "audio",
-    "bluetooth",
-    "touchpad",
-    "driver",
-)
+
+_PDH_FMT_DOUBLE = 0x00000200
 
 
-def is_startup_protected(name: str) -> bool:
-    """Return True if a startup entry name matches protected system/driver keywords."""
-    lower = name.lower()
-    return any(kw in lower for kw in STARTUP_PROTECTED_KEYWORDS)
+class _PdhFmtCounterValue(ctypes.Structure):
+    _fields_ = [("CStatus", wintypes.DWORD), ("doubleValue", ctypes.c_double)]
 
 
-def get_paging_stats(
+class _PerfInfo(ctypes.Structure):
+    _fields_ = [
+        ("cb", ctypes.c_uint32),
+        ("CommitTotal", ctypes.c_size_t),
+        ("CommitLimit", ctypes.c_size_t),
+        ("CommitPeak", ctypes.c_size_t),
+        ("PhysicalTotal", ctypes.c_size_t),
+        ("PhysicalAvailable", ctypes.c_size_t),
+        ("SystemCache", ctypes.c_size_t),
+        ("KernelTotal", ctypes.c_size_t),
+        ("KernelPaged", ctypes.c_size_t),
+        ("KernelNonpaged", ctypes.c_size_t),
+        ("PageSize", ctypes.c_size_t),
+        ("HandleCount", ctypes.c_uint32),
+        ("ProcessCount", ctypes.c_uint32),
+        ("ThreadCount", ctypes.c_uint32),
+    ]
+
+
+class _PdhPagingSampler:
+    """In-process Windows PDH sampler for disk-backed paging counters."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._query: wintypes.HANDLE | None = None
+        self._c_in = wintypes.HANDLE()
+        self._c_out = wintypes.HANDLE()
+        self._c_reads = wintypes.HANDLE()
+        self._primed = False
+        self._failed = False
+
+    def _ensure_init(self) -> bool:
+        if self._failed:
+            return False
+        if self._query is not None:
+            return True
+        try:
+            pdh = ctypes.windll.pdh
+            q = wintypes.HANDLE()
+            if pdh.PdhOpenQueryW(None, 0, ctypes.byref(q)) != 0:
+                self._failed = True
+                return False
+            if (
+                pdh.PdhAddEnglishCounterW(q, r"\Memory\Pages Input/sec", 0, ctypes.byref(self._c_in)) != 0
+                or pdh.PdhAddEnglishCounterW(q, r"\Memory\Pages Output/sec", 0, ctypes.byref(self._c_out)) != 0
+                or pdh.PdhAddEnglishCounterW(q, r"\Memory\Page Reads/sec", 0, ctypes.byref(self._c_reads)) != 0
+            ):
+                pdh.PdhCloseQuery(q)
+                self._failed = True
+                return False
+            self._query = q
+            return True
+        except Exception:
+            self._failed = True
+            return False
+
+    def prime(self) -> None:
+        with self._lock:
+            if self._ensure_init() and self._query is not None:
+                try:
+                    if ctypes.windll.pdh.PdhCollectQueryData(self._query) == 0:
+                        self._primed = True
+                except Exception:
+                    pass
+
+    def sample(self) -> tuple[float, float, float] | None:
+        with self._lock:
+            if not self._ensure_init() or self._query is None:
+                return None
+            try:
+                pdh = ctypes.windll.pdh
+                if pdh.PdhCollectQueryData(self._query) != 0:
+                    return None
+                if not self._primed:
+                    self._primed = True
+                    return None
+                vals: list[float] = []
+                for handle in (self._c_in, self._c_out, self._c_reads):
+                    v = _PdhFmtCounterValue()
+                    rc = pdh.PdhGetFormattedCounterValue(handle, _PDH_FMT_DOUBLE, None, ctypes.byref(v))
+                    if rc != 0 or v.CStatus != 0:
+                        return None
+                    vals.append(round(max(0.0, float(v.doubleValue)), 1))
+                return vals[0], vals[1], vals[2]
+            except Exception:
+                return None
+
+
+_PDH_SAMPLER = _PdhPagingSampler()
+
+
+def get_commit_pct() -> float | None:
+    """Return Windows virtual commit charge percentage via GetPerformanceInfo."""
+    try:
+        pi = _PerfInfo()
+        pi.cb = ctypes.sizeof(pi)
+        if ctypes.windll.psapi.GetPerformanceInfo(ctypes.byref(pi), pi.cb) and pi.CommitLimit > 0:
+            return round(100.0 * pi.CommitTotal / pi.CommitLimit, 1)
+    except Exception:
+        pass
+    return None
+
+
+def get_paging_details(
     prev_state: dict[int, int] | None,
     elapsed_s: float,
     mem_samples: dict[int, Any] | None = None,
-) -> tuple[dict[int, int], float, float, float]:
-    """Sample per-process page faults (soft + hard); swap I/O rates are 0.0 on Windows."""
+) -> tuple[dict[int, int], float, float, float, float | None, str]:
+    """Sample disk-backed PDH paging (Pages Input/Output, Page Reads) plus process page faults."""
     current: dict[int, int] = {}
     if mem_samples is not None:
         for pid, mem in mem_samples.items():
@@ -55,16 +152,31 @@ def get_paging_stats(
                 continue
 
     if prev_state is None or elapsed_s <= 0:
-        return current, 0.0, 0.0, 0.0
+        _PDH_SAMPLER.prime()
+        return current, 0.0, 0.0, 0.0, None, "unavailable"
 
     total_delta = 0
     for pid, cur_faults in current.items():
         prev_faults = prev_state.get(pid)
         if prev_faults is not None and cur_faults >= prev_faults:
             total_delta += cur_faults - prev_faults
-
     faults_per_s = round(total_delta / elapsed_s, 1)
-    return current, 0.0, 0.0, faults_per_s
+
+    pdh_vals = _PDH_SAMPLER.sample()
+    if pdh_vals is not None:
+        sin_s, sout_s, hard_s = pdh_vals
+        return current, sin_s, sout_s, faults_per_s, hard_s, "pdh_disk_paging"
+    return current, 0.0, 0.0, faults_per_s, None, "unavailable"
+
+
+def get_paging_stats(
+    prev_state: dict[int, int] | None,
+    elapsed_s: float,
+    mem_samples: dict[int, Any] | None = None,
+) -> tuple[dict[int, int], float, float, float]:
+    """Backward-compatible 4-tuple paging sampler."""
+    cur, sin_s, sout_s, faults_s, _hard, _src = get_paging_details(prev_state, elapsed_s, mem_samples)
+    return cur, sin_s, sout_s, faults_s
 
 
 def get_startup_items() -> list[StartupItem]:
@@ -220,3 +332,27 @@ def restore_startup_entry(before: dict[str, Any]) -> dict[str, Any]:
     dst = Path(before["path"])
     src.rename(dst)
     return {"restored": True, "path": str(dst)}
+
+
+def sample_lightweight_paging() -> tuple[float, float, float | None, str]:
+    """Sample Windows PDH disk paging without iterating processes."""
+    pdh_vals = _PDH_SAMPLER.sample()
+    if pdh_vals is not None:
+        return pdh_vals[0], pdh_vals[1], pdh_vals[2], "pdh_disk_paging"
+    return 0.0, 0.0, None, "unavailable"
+
+
+def get_foreground_app_name() -> str | None:
+    """Return process name owning the active Windows foreground window."""
+    try:
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return None
+        fg_pid = ctypes.c_ulong(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(fg_pid))
+        if fg_pid.value:
+            return psutil.Process(int(fg_pid.value)).name()
+    except Exception:
+        pass
+    return None

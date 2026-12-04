@@ -19,7 +19,12 @@ _LOCK = threading.Lock()
 
 
 def _resolve_path(log_path: Path | None) -> Path:
-    return log_path if log_path is not None else DEFAULT_LOG_PATH
+    if log_path is not None:
+        return log_path
+    env_dir = os.environ.get("REVIVE_DATA_DIR")
+    if env_dir:
+        return Path(env_dir) / "actions.json"
+    return DEFAULT_LOG_PATH
 
 
 def _read_unlocked(path: Path) -> list[ActionRecord]:
@@ -28,7 +33,15 @@ def _read_unlocked(path: Path) -> list[ActionRecord]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
         return [ActionRecord(**item) for item in raw]
-    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+    except json.JSONDecodeError:
+        try:
+            corrupt_path = path.with_suffix(".json.corrupt")
+            if not corrupt_path.exists():
+                corrupt_path.write_bytes(path.read_bytes())
+        except OSError:
+            pass
+        return []
+    except (OSError, TypeError, ValueError):
         return []
 
 
@@ -78,14 +91,22 @@ def save(record: ActionRecord, log_path: Path | None = None) -> ActionRecord:
     path = _resolve_path(log_path)
     with _LOCK:
         records = _read_unlocked(path)
+        updated = False
         for idx, existing in enumerate(records):
             if existing.id == record.id:
                 records[idx] = record
-                _write_unlocked(path, records)
-                return record
-        records.append(record)
+                updated = True
+                break
+        if not updated:
+            records.append(record)
         _write_unlocked(path, records)
-        return record
+    if log_path is None:
+        try:
+            from core import storage
+            storage.save_action_record(record)
+        except Exception:
+            pass
+    return record
 
 
 def get(action_id: str, log_path: Path | None = None) -> ActionRecord | None:
@@ -126,5 +147,11 @@ def mark_undone(
                 )
                 records[idx] = updated
                 _write_unlocked(path, records)
+                if log_path is None:
+                    try:
+                        from core import storage
+                        storage.save_action_record(updated)
+                    except Exception:
+                        pass
                 return updated
     return None

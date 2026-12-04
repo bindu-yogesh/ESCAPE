@@ -5,24 +5,26 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from core.whitelist import STARTUP_PROTECTED_KEYWORDS, is_startup_protected
 from schemas import StartupItem
 
 VMSTAT_PATH = Path("/proc/vmstat")
-STARTUP_PROTECTED_KEYWORDS = (
-    "security",
-    "defender",
-    "antivirus",
-    "audio",
-    "bluetooth",
-    "touchpad",
-    "driver",
-)
+MEMINFO_PATH = Path("/proc/meminfo")
 
 
-def is_startup_protected(name: str) -> bool:
-    """Return True if a startup entry name matches protected system/driver keywords."""
-    lower = name.lower()
-    return any(kw in lower for kw in STARTUP_PROTECTED_KEYWORDS)
+def get_commit_pct() -> float | None:
+    """Return Linux virtual memory commit ratio from /proc/meminfo if available."""
+    try:
+        vals: dict[str, int] = {}
+        for line in MEMINFO_PATH.read_text(encoding="utf-8").splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[0] in ("Committed_AS:", "CommitLimit:"):
+                vals[parts[0].rstrip(":")] = int(parts[1])
+        if vals.get("CommitLimit", 0) > 0 and "Committed_AS" in vals:
+            return round(100.0 * vals["Committed_AS"] / vals["CommitLimit"], 1)
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 def _read_vmstat() -> dict[str, int]:
@@ -42,20 +44,32 @@ def _read_vmstat() -> dict[str, int]:
     return stats
 
 
+def get_paging_details(
+    prev_state: dict[str, int] | None,
+    elapsed_s: float,
+    mem_samples: dict[int, Any] | None = None,
+) -> tuple[dict[str, int], float, float, float, float | None, str]:
+    """Sample /proc/vmstat deltas with explicit source tagging."""
+    if not VMSTAT_PATH.exists():
+        return {"pswpin": 0, "pswpout": 0, "pgmajfault": 0}, 0.0, 0.0, 0.0, None, "unavailable"
+    current = _read_vmstat()
+    if prev_state is None or elapsed_s <= 0:
+        return current, 0.0, 0.0, 0.0, None, "linux_vmstat"
+
+    sin_s = round(max(0, current["pswpin"] - prev_state.get("pswpin", current["pswpin"])) / elapsed_s, 1)
+    sout_s = round(max(0, current["pswpout"] - prev_state.get("pswpout", current["pswpout"])) / elapsed_s, 1)
+    faults_s = round(max(0, current["pgmajfault"] - prev_state.get("pgmajfault", current["pgmajfault"])) / elapsed_s, 1)
+    return current, sin_s, sout_s, faults_s, faults_s, "linux_vmstat"
+
+
 def get_paging_stats(
     prev_state: dict[str, int] | None,
     elapsed_s: float,
     mem_samples: dict[int, Any] | None = None,
 ) -> tuple[dict[str, int], float, float, float]:
     """Sample /proc/vmstat deltas for swap-in, swap-out, and major page faults."""
-    current = _read_vmstat()
-    if prev_state is None or elapsed_s <= 0:
-        return current, 0.0, 0.0, 0.0
-
-    sin_s = max(0, current["pswpin"] - prev_state.get("pswpin", current["pswpin"])) / elapsed_s
-    sout_s = max(0, current["pswpout"] - prev_state.get("pswpout", current["pswpout"])) / elapsed_s
-    faults_s = max(0, current["pgmajfault"] - prev_state.get("pgmajfault", current["pgmajfault"])) / elapsed_s
-    return current, round(sin_s, 1), round(sout_s, 1), round(faults_s, 1)
+    cur, sin_s, sout_s, faults_s, _hard, _src = get_paging_details(prev_state, elapsed_s, mem_samples)
+    return cur, sin_s, sout_s, faults_s
 
 
 def get_startup_items() -> list[StartupItem]:
@@ -154,3 +168,34 @@ def restore_startup_entry(before: dict[str, Any]) -> dict[str, Any]:
     dst = Path(before["path"])
     src.rename(dst)
     return {"restored": True, "path": str(dst)}
+
+
+_LAST_VMSTAT: dict[str, int] | None = None
+_LAST_VMSTAT_TS: float = 0.0
+
+
+def sample_lightweight_paging() -> tuple[float, float, float | None, str]:
+    """Sample /proc/vmstat paging delta without process enumeration."""
+    import time
+
+    global _LAST_VMSTAT, _LAST_VMSTAT_TS
+    if not VMSTAT_PATH.exists():
+        return 0.0, 0.0, None, "unavailable"
+    now = time.monotonic()
+    cur = _read_vmstat()
+    if _LAST_VMSTAT is None or now <= _LAST_VMSTAT_TS:
+        _LAST_VMSTAT = cur
+        _LAST_VMSTAT_TS = now
+        return 0.0, 0.0, 0.0, "linux_vmstat"
+    dt = max(0.1, now - _LAST_VMSTAT_TS)
+    sin_s = round(max(0, cur["pswpin"] - _LAST_VMSTAT.get("pswpin", cur["pswpin"])) / dt, 1)
+    sout_s = round(max(0, cur["pswpout"] - _LAST_VMSTAT.get("pswpout", cur["pswpout"])) / dt, 1)
+    hard_s = round(max(0, cur["pgmajfault"] - _LAST_VMSTAT.get("pgmajfault", cur["pgmajfault"])) / dt, 1)
+    _LAST_VMSTAT = cur
+    _LAST_VMSTAT_TS = now
+    return sin_s, sout_s, hard_s, "linux_vmstat"
+
+
+def get_foreground_app_name() -> str | None:
+    """Return None on Linux (no unified foreground window query)."""
+    return None

@@ -20,7 +20,11 @@ def clamp(val: float, lo: float, hi: float) -> float:
 
 
 def paging_activity(snap: Snapshot) -> float:
-    """Return swap I/O rate if available, otherwise scaled page-fault rate."""
+    """Return disk-backed paging I/O rate, distinguishing unavailable metrics from zero."""
+    if snap.paging_source in ("pdh_disk_paging", "linux_vmstat") or snap.hard_faults_per_s is not None:
+        return snap.swap.sin_per_s + snap.swap.sout_per_s
+    if snap.paging_source == "unavailable":
+        return 0.0
     if snap.swap.sin_per_s > 0 or snap.swap.sout_per_s > 0:
         return snap.swap.sin_per_s + snap.swap.sout_per_s
     return snap.faults_per_s / THRESHOLDS["paging"]["faults_divisor"]
